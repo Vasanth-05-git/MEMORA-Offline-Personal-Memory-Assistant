@@ -3,6 +3,8 @@
     <!-- Microphone permission for voice recording -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <!-- Internet for one-time AI model download -->
+    <uses-permission android:name="android.permission.INTERNET"/>
 
     <application
         android:label="MEMORA"
