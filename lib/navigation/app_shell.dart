@@ -20,12 +20,12 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _currentIndex = 0;
 
-  final _screens = const [
-    HomeScreen(),
-    ConversationScreen(),
-    MemoriesScreen(),
-    RemindersScreen(),
-    SettingsScreen(),
+  late final _screens = [
+    const HomeScreen(),
+    const ConversationScreen(),
+    MemoriesScreen(key: MemoriesScreen.globalKey),
+    const RemindersScreen(),
+    const SettingsScreen(),
   ];
 
   @override
@@ -40,8 +40,14 @@ class _AppShellState extends State<AppShell> {
         currentIndex: _currentIndex,
         onTap: (index) {
           setState(() => _currentIndex = index);
+          // Refresh memories list when switching to Memories tab
+          if (index == 2) {
+            MemoriesScreen.globalKey.currentState?.loadMemories();
+          }
         },
       ),
     );
   }
 }
+
+

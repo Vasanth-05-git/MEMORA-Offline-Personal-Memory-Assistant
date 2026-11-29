@@ -1,4 +1,4 @@
-﻿import 'package:permission_handler/permission_handler.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 /// Handles runtime permission requests for MEMORA.
 ///
@@ -35,5 +35,22 @@ class PermissionService {
     // First-time request or previously denied (but not permanently)
     final result = await Permission.microphone.request();
     return result.isGranted;
+  }
+
+  /// Request all permissions required for background hands-free listening:
+  /// Microphone permission and notification permission (required for Android 13+ foreground services).
+  static Future<bool> requestHandsFreePermissions() async {
+    final micGranted = await requestMicrophonePermission();
+    if (!micGranted) return false;
+
+    try {
+      if (await Permission.notification.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Notification permission request is optional on older Android
+    }
+
+    return true;
   }
 }

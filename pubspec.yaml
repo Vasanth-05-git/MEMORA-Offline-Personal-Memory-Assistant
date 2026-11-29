@@ -1,29 +1,43 @@
-﻿name: memora
+name: memora
 description: "MEMORA: Offline AI-Powered Personal Memory Assistant"
 publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.13.3
+  sdk: ^3.3.0
 
 dependencies:
   flutter:
     sdk: flutter
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  intl: ^0.19.0
   google_fonts: ^6.2.1
   flutter_animate: ^4.5.2
   iconsax_flutter: ^1.0.0
   record: ^7.1.1
   audioplayers: ^6.4.0
   permission_handler: ^11.4.0
-  path_provider: ^2.1.6
+  path_provider: 2.1.5
   path: ^1.9.1
   whisper_cpp_flutter_plus: ^0.4.1
   http: ^1.2.2
+  flutter_llama: ^1.1.2
+  just_audio: ^0.9.40
+  piper_tts_plugin:
+    git:
+      url: https://github.com/dev-6768/piper_tts_plugin.git
+      ref: dev-6768-v0.0.2
+  open_wake_word: ^0.3.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^6.0.0
+  flutter_lints: ^3.0.0
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/models/
+
+

@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 
@@ -99,7 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (value) {
                     setState(() => _offlineOnly = value);
                   },
-                  activeThumbColor: AppColors.primary,
+                  activeColor: AppColors.primary,
                   activeTrackColor: AppColors.primarySubtle,
                   inactiveTrackColor: AppColors.surface,
                   inactiveThumbColor: AppColors.textTertiary,
@@ -208,7 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          ?trailing,
+          if (trailing != null) trailing,
         ],
       ),
     ).animate().fadeIn(delay: Duration(milliseconds: delay), duration: 400.ms).slideX(

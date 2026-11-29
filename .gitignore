@@ -1,48 +1,94 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
-.DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
+# ==============================================================================
+# MEMORA - Offline AI Personal Memory Assistant
+# Tech Stack: Flutter / Dart, Android (Gradle Kotlin DSL / NDK / CMake),
+# Hive, Whisper.cpp, Llama.cpp (GGUF), Piper TTS, OpenWakeWord (ONNX)
+# ==============================================================================
 
-# IntelliJ related
+# --- OS & File Explorer ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+
+# --- IDEs & Editors ---
+.idea/
 *.iml
 *.ipr
 *.iws
-.idea/
+.vscode/
+.atom/
+.history
+.svn/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
+# --- Environment, Secrets & Signing ---
+.env
+.env.*
+!.env.example
+key.properties
+*.jks
+*.keystore
+local.properties
 
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
+# --- Flutter / Dart / Pub ---
 .dart_tool/
-.flutter-plugins-dependencies
+.packages
 .pub-cache/
 .pub/
-/build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.widget_preview/
+**/doc/api/
+**/ios/Flutter/.last_build_id
 /coverage/
-
-# Symbolication related
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
 
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+# --- Build Outputs & Intermediate Artifacts (Flutter / Gradle / NDK / CMake) ---
+/build/
+**/build/
+**/.gradle/
+**/.kotlin/
+**/.cxx/
+.build/
+.buildlog/
+.swiftpm/
+migrate_working_dir/
 
-# Widget Preview related
-.widget_preview/
+# --- Compiled Binaries, Android Packages & Native Libraries ---
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.so
+*.dylib
+*.dll
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+kernel_blob.bin
+isolate_snapshot_data
+vm_snapshot_data
+
+# --- AI/ML Runtime Models & Local Data (Downloaded at runtime on-device) ---
+# Bundled wake-word models in assets/models/*.onnx (~4.5 MB total) remain tracked.
+*.gguf
+*.ggml
+ggml-*.bin
+*.tflite
+*.wav
+*.pcm
+*.hive
+*.hivec
+
+# --- Logs, Caches & Temporary Files ---
+*.log
+*_log.txt
+build_log.txt
+*.tmp
+*.temp
+*.pyc
+__pycache__/

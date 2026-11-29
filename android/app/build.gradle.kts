@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -7,8 +7,8 @@
 
 android {
     namespace = "com.memora.memora"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -23,11 +23,19 @@ android {
         versionName = flutter.versionName
     }
 
+        packaging {
+        jniLibs {
+            pickFirsts.add("**/libonnxruntime.so")
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+
 }
 
 kotlin {
@@ -39,3 +47,14 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+
+
+
+
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+}
+
+

@@ -50,4 +50,6 @@ class AppColors {
 
   // â”€â”€ Divider â”€â”€
   static const Color divider = Color(0xFF1E2A42);
+  static const Color border = Color(0xFF1E2A42);
 }
+

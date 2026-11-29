@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'package:whisper_cpp_flutter_plus/whisper_cpp_flutter_plus.dart';
 
@@ -12,6 +12,9 @@ import 'package:whisper_cpp_flutter_plus/whisper_cpp_flutter_plus.dart';
 /// The model is stored in the app's support directory and persists
 /// across app restarts, so the download only happens once.
 class AiService {
+  static final AiService _instance = AiService._internal();
+  factory AiService() => _instance;
+  AiService._internal();
   final WhisperModelManager _modelManager = WhisperModelManager();
   WhisperEngine? _engine;
   bool _isModelReady = false;
@@ -123,13 +126,20 @@ class AiService {
       // Read the WAV file and convert to PCM samples
       final samples = await WhisperAudio.readWav(File(wavFilePath));
 
-      // Run transcription with optimized settings
+      // Run transcription with fast greedy decoding (bestOf=1 avoids 5x CPU overhead)
       final task = _engine!.transcribe(
         samples,
         options: const TranscribeOptions(
           language: 'en',
+          strategy: WhisperSamplingStrategy.greedy,
+          greedyBestOf: 1,
+          temperature: 0.0,
+          temperatureIncrement: 0.0,
+          suppressBlank: true,
+          suppressNonSpeechTokens: true,
           tokenTimestamps: false,
-        ).withPerformanceMode(WhisperPerformanceMode.responsive),
+          noTimestamps: true,
+        ),
       );
 
       final result = await task.result;
