@@ -4,12 +4,12 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/constants/app_strings.dart';
+import '../../core/services/wake_word_service.dart';
 import '../../core/widgets/glass_card.dart';
 
 /// MEMORA Settings Screen
 ///
 /// App configuration, AI model management, privacy controls.
-/// Phase 1: Placeholder tiles with non-functional toggles.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -18,7 +18,22 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final WakeWordService _wakeWordService = WakeWordService();
   bool _offlineOnly = true;
+  String _selectedWakeWord = 'all';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWakeWordPref();
+  }
+
+  Future<void> _loadWakeWordPref() async {
+    final pref = await _wakeWordService.loadPreferredWakeWord();
+    if (mounted) {
+      setState(() => _selectedWakeWord = pref);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -115,13 +130,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Iconsax.microphone,
                 iconColor: AppColors.warning,
                 title: AppStrings.wakeWord,
-                subtitle: AppStrings.wakeWordDesc,
+                subtitle: 'Active: ${WakeWordService.labelForWakeWord(_selectedWakeWord)}',
                 trailing: const Icon(
                   Iconsax.arrow_right_3,
                   color: AppColors.textTertiary,
                   size: 18,
                 ),
                 delay: 400,
+                onTap: _showWakeWordSelector,
               ),
 
               const SizedBox(height: 12),
@@ -170,6 +186,135 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  void _showWakeWordSelector() {
+    final options = [
+      (
+        key: 'hey_jarvis',
+        title: 'Hey Jarvis',
+        subtitle: 'Pre-trained offline ONNX model — low false-activation rate',
+      ),
+      (
+        key: 'alexa',
+        title: 'Alexa',
+        subtitle: 'Pre-trained offline ONNX model — fast phonetic trigger',
+      ),
+      (
+        key: 'hey_mycroft',
+        title: 'Hey Mycroft',
+        subtitle: 'Pre-trained offline ONNX model — privacy-focused assistant trigger',
+      ),
+      (
+        key: 'hey_rhasspy',
+        title: 'Hey Rhasspy',
+        subtitle: 'Lightweight offline ONNX model (~204 KB) — ultra-fast detection',
+      ),
+      (
+        key: 'all',
+        title: 'All Built-In Wake Words',
+        subtitle: 'Listen for Hey Jarvis, Alexa, Hey Mycroft, or Hey Rhasspy',
+      ),
+    ];
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.backgroundLight,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Iconsax.microphone, color: AppColors.warning, size: 20),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Select Wake Word',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Choose from pre-trained offline acoustic models for reliable detection and consistent performance.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              ...options.map((opt) {
+                final isSelected = _selectedWakeWord == opt.key ||
+                    (opt.key == 'all' && _selectedWakeWord == 'both');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: InkWell(
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      setState(() => _selectedWakeWord = opt.key);
+                      await _wakeWordService.setPreferredWakeWord(opt.key);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Wake word set to "${opt.title}"'),
+                            backgroundColor: AppColors.primary,
+                          ),
+                        );
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.warning.withValues(alpha: 0.14)
+                            : AppColors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isSelected ? AppColors.warning : AppColors.surfaceBorder,
+                          width: isSelected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  opt.title,
+                                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                        color: isSelected
+                                            ? AppColors.warning
+                                            : AppColors.textPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  opt.subtitle,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isSelected)
+                            const Icon(Iconsax.tick_circle, color: AppColors.warning, size: 20),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildSettingTile(
     BuildContext context, {
     required IconData icon,
@@ -178,8 +323,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String subtitle,
     Widget? trailing,
     int delay = 0,
+    VoidCallback? onTap,
   }) {
-    return GlassCard(
+    return GestureDetector(
+      onTap: onTap,
+      child: GlassCard(
       padding: const EdgeInsets.all(16),
       child: Row(
         children: [
@@ -211,6 +359,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (trailing != null) trailing,
         ],
       ),
+    ),
     ).animate().fadeIn(delay: Duration(milliseconds: delay), duration: 400.ms).slideX(
           begin: 0.05,
           end: 0,

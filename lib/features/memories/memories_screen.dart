@@ -38,7 +38,12 @@ class _MemoriesScreenState extends State<MemoriesScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addObserver(this);
+    _dbService.boxListenable.addListener(_onDatabaseChanged);
     loadMemories();
+  }
+
+  void _onDatabaseChanged() {
+    if (mounted) loadMemories();
   }
 
   @override
@@ -57,6 +62,7 @@ class _MemoriesScreenState extends State<MemoriesScreen>
 
   @override
   void dispose() {
+    _dbService.boxListenable.removeListener(_onDatabaseChanged);
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();

@@ -123,7 +123,7 @@ class Memory {
   String get naturalSpokenResponse {
     final cleanSummary = summary.trim();
     if (decisionAction == DecisionAction.askConfirmation) {
-      return "I noted: $cleanSummary. Would you like me to store this memory permanently, or keep it temporary?";
+      return "I noted: $cleanSummary. Would you like to save this message as temporary, permanent, or not save it?";
     }
     if (spokenResponse != null && spokenResponse!.trim().isNotEmpty) {
       return spokenResponse!.trim();
@@ -136,7 +136,7 @@ class Memory {
       case DecisionAction.storeTemporary:
         return "Noted. I've saved that as a temporary note: $cleanSummary.";
       case DecisionAction.askConfirmation:
-        return "I noted: $cleanSummary. Would you like me to store this memory permanently, or keep it temporary?";
+        return "I noted: $cleanSummary. Would you like to save this message as temporary, permanent, or not save it?";
       case DecisionAction.discard:
         return "I heard: $cleanSummary. I won't save this to your memories.";
       case DecisionAction.storeLongTerm:
@@ -180,6 +180,7 @@ class Memory {
     String? targetMemoryId,
     ReminderNotifyMode? reminderNotifyMode,
     bool? needsNotifyMethodChoice,
+    bool clearExpiresAt = false,
   }) {
     return Memory(
       id: id ?? this.id,
@@ -192,7 +193,7 @@ class Memory {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       dueTime: dueTime ?? this.dueTime,
-      expiresAt: expiresAt ?? this.expiresAt,
+      expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
       memoryType: memoryType ?? this.memoryType,
       category: category ?? this.category,
       status: status ?? this.status,
@@ -638,7 +639,7 @@ class Memory {
         originalTranscript: transcript,
         title: title,
         summary: transcript,
-        spokenResponse: "I noted: $transcript. Would you like me to store this memory permanently, or keep it temporary?",
+        spokenResponse: "I noted: $transcript. Would you like to save this message as temporary, permanent, or not save it?",
         tags: _extractTags(transcript)..add('temporary'),
         type: 'Note',
         expiresAt: expiresAt,
@@ -655,9 +656,17 @@ class Memory {
     }
 
     // 4. General Memory Decision Scoring (Eq. 1)
+    final isPermanentFact = RegExp(
+      r'\b(permanent|permanently|important|critical|urgent|remember|always|never\s+forget|'
+      r'password|pin|passcode|birthday|anniversary|address|email|phone|number\s+is|'
+      r'allergic|blood\s+group|favorite|prefer|my\s+name|my\s+car\s+number)\b',
+    ).hasMatch(lower);
+
     double importance = 0.50;
-    if (lower.contains('important') || lower.contains('critical') || lower.contains('urgent') || lower.contains('remember')) {
-      importance = 0.85;
+    double relevance = 0.50;
+    if (isPermanentFact) {
+      importance = 0.90;
+      relevance = 0.85;
     } else if (lower.contains('maybe') || lower.contains('perhaps') || lower.length < 10) {
       importance = 0.20;
     }
@@ -670,7 +679,7 @@ class Memory {
     const confidence = 0.85;
     final mScore = calculateMemorability(
       importance: importance,
-      relevance: 0.50,
+      relevance: relevance,
       temporalDecay: temporalDecay,
       confidence: confidence,
       redundancy: redundancyScore,
@@ -681,10 +690,10 @@ class Memory {
     DateTime? expiresAt;
     MemoryType memType;
 
-    if (mScore >= 0.65) {
+    if (mScore >= 0.65 || isPermanentFact) {
       action = DecisionAction.storeLongTerm;
       memType = MemoryType.longTerm;
-    } else if (mScore >= 0.40) {
+    } else if (mScore >= 0.45) {
       action = DecisionAction.storeTemporary;
       memType = MemoryType.temporaryTask;
       expiresAt = DateTime.now().add(const Duration(days: 3));

@@ -32,7 +32,12 @@ class _RemindersScreenState extends State<RemindersScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addObserver(this);
+    _dbService.boxListenable.addListener(_onDatabaseChanged);
     _loadReminders();
+  }
+
+  void _onDatabaseChanged() {
+    if (mounted) _loadReminders();
   }
 
   @override
@@ -44,6 +49,7 @@ class _RemindersScreenState extends State<RemindersScreen>
 
   @override
   void dispose() {
+    _dbService.boxListenable.removeListener(_onDatabaseChanged);
     WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
@@ -780,7 +786,7 @@ class _RemindersScreenState extends State<RemindersScreen>
                             summary: text,
                             tags: ['reminder', 'task'],
                             type: 'Reminder',
-                            memoryType: MemoryType.longTerm,
+                            memoryType: MemoryType.reminder,
                             category: MemoryCategory.task,
                             status: MemoryStatus.active,
                             decisionAction: DecisionAction.executeReminder,

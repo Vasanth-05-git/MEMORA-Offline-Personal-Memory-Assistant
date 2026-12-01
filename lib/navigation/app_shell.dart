@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../core/widgets/nav_bar.dart';
 import '../features/home/home_screen.dart';
@@ -20,8 +20,15 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _currentIndex = 0;
 
+  void _navigateToTab(int index) {
+    setState(() => _currentIndex = index);
+    if (index == 2) {
+      MemoriesScreen.globalKey.currentState?.loadMemories();
+    }
+  }
+
   late final _screens = [
-    const HomeScreen(),
+    HomeScreen(onNavigateToTab: _navigateToTab),
     const ConversationScreen(),
     MemoriesScreen(key: MemoriesScreen.globalKey),
     const RemindersScreen(),
@@ -38,13 +45,7 @@ class _AppShellState extends State<AppShell> {
       ),
       bottomNavigationBar: MemoraNavBar(
         currentIndex: _currentIndex,
-        onTap: (index) {
-          setState(() => _currentIndex = index);
-          // Refresh memories list when switching to Memories tab
-          if (index == 2) {
-            MemoriesScreen.globalKey.currentState?.loadMemories();
-          }
-        },
+        onTap: _navigateToTab,
       ),
     );
   }

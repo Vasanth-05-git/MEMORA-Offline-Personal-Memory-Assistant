@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:open_wake_word/open_wake_word.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'hands_free_platform_service.dart';
 import 'permission_service.dart';
 
@@ -32,6 +33,9 @@ class WakeWordService {
   bool _isInitialized = false;
   bool _isListening = false;
   String? _lastError;
+  String _preferredWakeWord = 'both'; // 'hey_jarvis', 'alexa', 'both'
+
+  static const String _prefKey = 'preferred_wake_word';
 
   // Threshold to trigger when prob spikes on real wake words (0.60)
   static const double _triggerThreshold = 0.60;
@@ -43,6 +47,82 @@ class WakeWordService {
   bool get isListening => _isListening;
   bool get isInitialized => _isInitialized;
   String? get lastError => _lastError;
+  String get preferredWakeWord => _preferredWakeWord;
+
+  static String labelForWakeWord(String key) {
+    switch (key) {
+      case 'hey_jarvis':
+        return 'Hey Jarvis';
+      case 'alexa':
+        return 'Alexa';
+      case 'hey_mycroft':
+        return 'Hey Mycroft';
+      case 'hey_rhasspy':
+        return 'Hey Rhasspy';
+      case 'all':
+      case 'both':
+      default:
+        return 'All Wake Words';
+    }
+  }
+
+  List<String> _modelPathsFor(String key) {
+    switch (key) {
+      case 'hey_jarvis':
+        return const ['assets/models/hey_jarvis.onnx'];
+      case 'alexa':
+        return const ['assets/models/alexa.onnx'];
+      case 'hey_mycroft':
+        return const ['assets/models/hey_mycroft.onnx'];
+      case 'hey_rhasspy':
+        return const ['assets/models/hey_rhasspy.onnx'];
+      case 'all':
+      case 'both':
+      default:
+        return const [
+          'assets/models/hey_jarvis.onnx',
+          'assets/models/alexa.onnx',
+          'assets/models/hey_mycroft.onnx',
+          'assets/models/hey_rhasspy.onnx',
+        ];
+    }
+  }
+
+  Future<String> loadPreferredWakeWord() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _preferredWakeWord = prefs.getString(_prefKey) ?? 'all';
+    } catch (_) {}
+    return _preferredWakeWord;
+  }
+
+  Future<void> setPreferredWakeWord(String key) async {
+    const validKeys = {'hey_jarvis', 'alexa', 'hey_mycroft', 'hey_rhasspy', 'all', 'both'};
+    if (!validKeys.contains(key)) return;
+    final wasListening = _isListening;
+    final savedCallback = onWakeWordDetected;
+
+    _preferredWakeWord = key;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefKey, key);
+    } catch (_) {}
+
+    if (wasListening) {
+      await stopListening(stopForeground: false);
+    }
+    if (_isInitialized) {
+      try {
+        OpenWakeWord.destroy();
+      } catch (_) {}
+      _isInitialized = false;
+    }
+
+    await initialize();
+    if (wasListening && savedCallback != null) {
+      await startListening(onTriggered: savedCallback);
+    }
+  }
 
   VoidCallback? onWakeWordDetected;
 
@@ -55,6 +135,8 @@ class WakeWordService {
         'assets/models/embedding_model.onnx': 1200000,
         'assets/models/hey_jarvis.onnx': 1100000,
         'assets/models/alexa.onnx': 800000,
+        'assets/models/hey_mycroft.onnx': 800000,
+        'assets/models/hey_rhasspy.onnx': 180000,
       };
 
       for (final entry in models.entries) {
@@ -100,14 +182,13 @@ class WakeWordService {
       final extracted = await _ensureModelsExtracted();
       if (!extracted) return false;
 
-      print('[WakeWordService] Initializing OpenWakeWord native engine with hey_jarvis & alexa models...');
+      await loadPreferredWakeWord();
+      final selectedModels = _modelPathsFor(_preferredWakeWord);
+      print('[WakeWordService] Initializing OpenWakeWord native engine with: $selectedModels');
       final success = await OpenWakeWord.init(
         melModelAssetPath: 'assets/models/melspectrogram.onnx',
         embModelAssetPath: 'assets/models/embedding_model.onnx',
-        wwModelAssetPaths: [
-          'assets/models/hey_jarvis.onnx',
-          'assets/models/alexa.onnx',
-        ],
+        wwModelAssetPaths: selectedModels,
       );
 
       _isInitialized = success;

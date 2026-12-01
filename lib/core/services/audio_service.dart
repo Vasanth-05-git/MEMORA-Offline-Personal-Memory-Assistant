@@ -39,6 +39,7 @@ class AudioService {
   bool _autoStopEnabled = false;
   VoidCallback? _onAutoStop;
   bool _hasSpoken = false;
+  int _consecutiveSpeechTicks = 0;
   int _consecutiveSilenceTicks = 0;
   int _initialSilenceTicks = 0;
   double _noiseFloor = 0.05;
@@ -46,7 +47,7 @@ class AudioService {
   int _calibrationTicks = 0;
   Duration _silenceDuration = const Duration(milliseconds: 450);
   Duration _maxRecordingDuration = const Duration(seconds: 15);
-  Duration _initialSilenceDuration = const Duration(milliseconds: 3000);
+  Duration _initialSilenceDuration = const Duration(milliseconds: 2800);
 
   /// Stream of recording state changes (true = recording, false = stopped).
   Stream<bool> get recordingState => _recordingStateController.stream;
@@ -86,7 +87,7 @@ class AudioService {
     VoidCallback? onAutoStop,
     Duration silenceDuration = const Duration(milliseconds: 450),
     Duration maxDuration = const Duration(seconds: 15),
-    Duration initialSilenceDuration = const Duration(milliseconds: 3000),
+    Duration initialSilenceDuration = const Duration(milliseconds: 2800),
   }) async {
     try {
       if (_isRecording) return true;
@@ -102,6 +103,7 @@ class AudioService {
       _maxRecordingDuration = maxDuration;
       _initialSilenceDuration = initialSilenceDuration;
       _hasSpoken = false;
+      _consecutiveSpeechTicks = 0;
       _consecutiveSilenceTicks = 0;
       _initialSilenceTicks = 0;
       _noiseFloor = 0.05;
@@ -244,10 +246,10 @@ class AudioService {
   }
 
   /// Voice Activity Detection state machine (50ms ticks):
-  /// 1. Calibrates baseline ambient noise in first 200ms (4 ticks, capped at 0.35).
-  /// 2. Detects user speech when amplitude exceeds dynamic start threshold.
+  /// 1. Calibrates baseline ambient noise in first 250ms (5 ticks, capped at 0.35).
+  /// 2. Requires 3 consecutive speech ticks (150ms) so wake-word/mic clicks never trigger early stop.
   /// 3. Tracks peak speech amplitude and triggers auto-stop immediately after [silenceDuration] of quiet.
-  /// 4. Auto-stops if no speech occurs within 3.0 seconds or max duration (15s) is reached.
+  /// 4. Auto-stops if no speech occurs within [_initialSilenceDuration] (2.8s default) or max duration.
   void _processVAD(double amp) {
     final duration = recordingDuration;
 
@@ -258,8 +260,8 @@ class AudioService {
       return;
     }
 
-    // 2. Calibrate ambient noise floor during first 200ms (4 ticks at 50ms)
-    if (_calibrationTicks < 4) {
+    // 2. Calibrate ambient noise floor & let wake-word tail settle during first 250ms (5 ticks at 50ms)
+    if (_calibrationTicks < 5) {
       _calibrationTicks++;
       if (amp > _noiseFloor && amp < 0.35) {
         _noiseFloor = amp;
@@ -268,7 +270,7 @@ class AudioService {
     }
 
     // 3. Dynamic speech & silence thresholds
-    final startThreshold = (_noiseFloor + 0.12).clamp(0.18, 0.48);
+    final startThreshold = (_noiseFloor + 0.14).clamp(0.20, 0.50);
     final baseSustain = (_noiseFloor + 0.08).clamp(0.16, 0.42);
     final peakRelative = (_peakSpeechAmp * 0.42).clamp(0.16, 0.48);
     final sustainThreshold = _peakSpeechAmp > 0.35
@@ -277,11 +279,12 @@ class AudioService {
     final activeThreshold = _hasSpoken ? sustainThreshold : startThreshold;
 
     if (amp >= activeThreshold) {
-      // Voice speech detected!
+      // Sustained speech check before marking _hasSpoken = true (prevents 1-tick transient false start)
+      _consecutiveSpeechTicks++;
       if (amp > _peakSpeechAmp) {
         _peakSpeechAmp = amp;
       }
-      if (!_hasSpoken) {
+      if (!_hasSpoken && _consecutiveSpeechTicks >= 3) {
         print('[AudioService:VAD] Speech started! (amp: ${amp.toStringAsFixed(2)} >= thresh: ${activeThreshold.toStringAsFixed(2)})');
         _hasSpoken = true;
         _initialSilenceTimer?.cancel();
@@ -289,11 +292,12 @@ class AudioService {
       }
       _consecutiveSilenceTicks = 0; // Reset trailing silence counter
     } else {
+      _consecutiveSpeechTicks = 0;
       if (_hasSpoken) {
         // User was speaking and is now silent
         _consecutiveSilenceTicks++;
         final requiredSilenceTicks = (_silenceDuration.inMilliseconds / 50).round();
-        if (_consecutiveSilenceTicks >= requiredSilenceTicks && duration.inMilliseconds >= 450) {
+        if (_consecutiveSilenceTicks >= requiredSilenceTicks && duration.inMilliseconds >= 500) {
           print('[AudioService:VAD] Speech ended! Silence detected for ${_silenceDuration.inMilliseconds}ms. Auto-stopping.');
           _triggerAutoStop();
           return;

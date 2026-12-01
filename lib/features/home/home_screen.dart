@@ -29,7 +29,9 @@ enum HomeState { initializing, downloading, idle, recording, transcribing, analy
 /// Central hub with push-to-talk mic button.
 /// Now includes AI model download + Whisper transcription + Qwen2 Memory Understanding.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final ValueChanged<int>? onNavigateToTab;
+
+  const HomeScreen({super.key, this.onNavigateToTab});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -429,13 +431,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _isListeningForConfirmation = true;
     _pendingConfirmationMemory = pendingMemory;
     setState(() {
-      _statusMessage = 'Listening for your choice (Permanently / Temporary)...';
+      _statusMessage = 'Listening... say "Temporary", "Permanent", or "Not save"';
       _state = HomeState.result;
     });
 
     final started = await _audioService.startRecording(
       autoStopOnSilence: true,
-      silenceDuration: const Duration(milliseconds: 400),
+      silenceDuration: const Duration(milliseconds: 450),
+      initialSilenceDuration: const Duration(milliseconds: 3000),
       maxDuration: const Duration(seconds: 5),
       onAutoStop: () {
         if (mounted && _isListeningForConfirmation) {
@@ -445,11 +448,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
 
     if (!started && mounted) {
-      await _resolveConfirmationChoice(pendingMemory, storePermanent: false);
+      await _resolveConfirmationChoice(pendingMemory, choice: 'temporary');
     }
   }
 
-  Future<void> _resolveConfirmationChoice(Memory pendingMemory, {required bool storePermanent}) async {
+  Future<void> _resolveConfirmationChoice(
+    Memory pendingMemory, {
+    required String choice, // 'permanent', 'temporary', 'discard'
+  }) async {
     _isListeningForConfirmation = false;
     _pendingConfirmationMemory = null;
     await _audioService.stopRecording();
@@ -457,23 +463,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final Memory resolvedMemory;
     final String ackSpeech;
 
-    if (storePermanent) {
+    if (choice == 'discard') {
+      resolvedMemory = pendingMemory.copyWith(
+        decisionAction: DecisionAction.discard,
+        clearExpiresAt: true,
+      );
+      ackSpeech = "Okay, I didn't save that message.";
+    } else if (choice == 'permanent') {
       resolvedMemory = pendingMemory.copyWith(
         decisionAction: DecisionAction.storeLongTerm,
         memoryType: MemoryType.longTerm,
-        expiresAt: null,
+        clearExpiresAt: true,
+        spokenResponse: "Saved to your permanent memories.",
       );
+      await _dbService.saveMemory(resolvedMemory);
       ackSpeech = "Saved to your permanent memories.";
     } else {
       resolvedMemory = pendingMemory.copyWith(
         decisionAction: DecisionAction.storeTemporary,
         memoryType: MemoryType.temporaryTask,
         expiresAt: DateTime.now().add(const Duration(hours: 24)),
+        spokenResponse: "Saved as a temporary note for today.",
       );
+      await _dbService.saveMemory(resolvedMemory);
       ackSpeech = "Saved as a temporary note for today.";
     }
 
-    await _dbService.saveMemory(resolvedMemory);
     if (mounted) {
       setState(() {
         _structuredMemory = resolvedMemory;
@@ -495,7 +510,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _pendingConfirmationMemory = null;
 
     if (replyAudioPath == null || !mounted) {
-      await _resolveConfirmationChoice(pendingMemory, storePermanent: false);
+      await _resolveConfirmationChoice(pendingMemory, choice: 'temporary');
       return;
     }
 
@@ -506,13 +521,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
 
     final lower = replyText.toLowerCase();
-    final isPermanent = lower.contains('permanent') ||
-        lower.contains('permanently') ||
-        lower.contains('yes') ||
-        lower.contains('long term') ||
-        lower.contains('save');
+    final isDiscard = RegExp(
+      r"\b(not\s+save|don't\s+save|do\s+not\s+save|don't|dont|discard|cancel|ignore|skip|forget|never\s*mind|no)\b",
+    ).hasMatch(lower);
+    final isPermanent = RegExp(
+      r'\b(permanent|permanently|long\s*term|forever|yes|save\s+it)\b',
+    ).hasMatch(lower);
 
-    await _resolveConfirmationChoice(pendingMemory, storePermanent: isPermanent);
+    final String choice = isDiscard
+        ? 'discard'
+        : (isPermanent ? 'permanent' : 'temporary');
+
+    await _resolveConfirmationChoice(pendingMemory, choice: choice);
   }
 
   Future<void> _listenForReminderMethodReply(Memory pendingReminder) async {
@@ -874,97 +894,110 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  // Memories Card
-                  Expanded(
-                    child: GlassCard(
-                      glowColor: AppColors.primary,
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: AppColors.primarySubtle,
-                              borderRadius: BorderRadius.circular(10),
+              child: ValueListenableBuilder(
+                valueListenable: _dbService.boxListenable,
+                builder: (context, _, __) {
+                  final savedMemoriesCount = _dbService.getSavedMemoriesCount();
+                  final pendingTasksCount = _dbService.getPendingTasksCount();
+                  return Row(
+                    children: [
+                      // Memories Card
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => widget.onNavigateToTab?.call(2),
+                          child: GlassCard(
+                            glowColor: AppColors.primary,
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primarySubtle,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    Iconsax.cpu_charge,
+                                    color: AppColors.primary,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  AppStrings.memoriesCaptured,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontSize: 13),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '$savedMemoriesCount ${AppStrings.memoriesSaved}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: AppColors.textTertiary),
+                                ),
+                              ],
                             ),
-                            child: Icon(
-                              Iconsax.cpu_charge,
-                              color: AppColors.primary,
-                              size: 20,
-                            ),
                           ),
-                          const SizedBox(height: 12),
-                          Text(
-                            AppStrings.memoriesCaptured,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontSize: 13),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '0 ${AppStrings.memoriesSaved}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: AppColors.textTertiary),
-                          ),
-                        ],
+                        )
+                            .animate()
+                            .fadeIn(delay: 700.ms, duration: 500.ms)
+                            .slideX(begin: -0.1, end: 0, duration: 500.ms),
                       ),
-                    )
-                        .animate()
-                        .fadeIn(delay: 700.ms, duration: 500.ms)
-                        .slideX(begin: -0.1, end: 0, duration: 500.ms),
-                  ),
-                  const SizedBox(width: 12),
+                      const SizedBox(width: 12),
 
-                  // Reminders Card
-                  Expanded(
-                    child: GlassCard(
-                      glowColor: AppColors.secondary,
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: AppColors.secondaryGlow,
-                              borderRadius: BorderRadius.circular(10),
+                      // Reminders / Upcoming Tasks Card
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => widget.onNavigateToTab?.call(3),
+                          child: GlassCard(
+                            glowColor: AppColors.secondary,
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.secondaryGlow,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    Iconsax.clock,
+                                    color: AppColors.secondary,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  AppStrings.upcomingTasks,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(fontSize: 13),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '$pendingTasksCount tasks pending',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(color: AppColors.textTertiary),
+                                ),
+                              ],
                             ),
-                            child: Icon(
-                              Iconsax.clock,
-                              color: AppColors.secondary,
-                              size: 20,
-                            ),
                           ),
-                          const SizedBox(height: 12),
-                          Text(
-                            AppStrings.upcomingTasks,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontSize: 13),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '0 ${AppStrings.remindersActive}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: AppColors.textTertiary),
-                          ),
-                        ],
+                        )
+                            .animate()
+                            .fadeIn(delay: 800.ms, duration: 500.ms)
+                            .slideX(begin: 0.1, end: 0, duration: 500.ms),
                       ),
-                    )
-                        .animate()
-                        .fadeIn(delay: 800.ms, duration: 500.ms)
-                        .slideX(begin: 0.1, end: 0, duration: 500.ms),
-                  ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
             const SizedBox(height: 16),
@@ -1508,8 +1541,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               Expanded(
                                 child: Text(
                                   _isListeningForConfirmation
-                                      ? 'Listening... say "Permanent" or "Temporary", or tap:'
-                                      : 'Choose how to store this memory:',
+                                      ? 'Listening... say "Temporary", "Permanent", or "Not save":'
+                                      : 'Choose how to handle this message:',
                                   style: const TextStyle(
                                     color: Colors.orangeAccent,
                                     fontSize: 12,
@@ -1526,10 +1559,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                 child: ElevatedButton.icon(
                                   onPressed: () => _resolveConfirmationChoice(
                                     _structuredMemory!,
-                                    storePermanent: true,
+                                    choice: 'permanent',
                                   ),
-                                  icon: const Icon(Iconsax.archive_tick, size: 15),
-                                  label: const Text('Permanent', style: TextStyle(fontSize: 12)),
+                                  icon: const Icon(Iconsax.archive_tick, size: 14),
+                                  label: const Text('Permanent', style: TextStyle(fontSize: 11)),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: AppColors.primary,
                                     foregroundColor: Colors.white,
@@ -1538,18 +1571,35 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               Expanded(
                                 child: OutlinedButton.icon(
                                   onPressed: () => _resolveConfirmationChoice(
                                     _structuredMemory!,
-                                    storePermanent: false,
+                                    choice: 'temporary',
                                   ),
-                                  icon: const Icon(Iconsax.timer_1, size: 15),
-                                  label: const Text('Temporary', style: TextStyle(fontSize: 12)),
+                                  icon: const Icon(Iconsax.timer_1, size: 14),
+                                  label: const Text('Temporary', style: TextStyle(fontSize: 11)),
                                   style: OutlinedButton.styleFrom(
                                     foregroundColor: AppColors.secondary,
                                     side: const BorderSide(color: AppColors.secondary),
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _resolveConfirmationChoice(
+                                    _structuredMemory!,
+                                    choice: 'discard',
+                                  ),
+                                  icon: const Icon(Iconsax.close_circle, size: 14),
+                                  label: const Text("Don't Save", style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.error,
+                                    side: const BorderSide(color: AppColors.error),
                                     padding: const EdgeInsets.symmetric(vertical: 8),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                   ),

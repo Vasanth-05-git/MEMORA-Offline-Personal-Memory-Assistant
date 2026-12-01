@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/memory.dart';
 
@@ -19,6 +20,10 @@ class DatabaseService {
     await Hive.initFlutter();
     await Hive.openBox<Map<dynamic, dynamic>>(_boxName);
   }
+
+  /// Reactive Hive listenable so screens auto-refresh counts & lists when memories change
+  ValueListenable<Box<Map<dynamic, dynamic>>> get boxListenable =>
+      Hive.box<Map<dynamic, dynamic>>(_boxName).listenable();
 
   /// Save a new memory
   Future<void> saveMemory(Memory memory) async {
@@ -50,35 +55,48 @@ class DatabaseService {
     return memories;
   }
 
-  /// Get Long-Term memories (permanent facts, preferences, projects)
+  /// Get Long-Term (Permanent) memories (permanent facts, preferences, permanent reminders)
   List<Memory> getLongTermMemories() {
     final all = getAllMemories();
     return all.where((m) {
       if (m.decisionAction == DecisionAction.discard) return false;
-      if (m.isReminder) return false;
+      if (m.decisionAction == DecisionAction.storeTemporary) return false;
+      if (m.memoryType == MemoryType.temporaryTask) return false;
+      if (m.expiresAt != null) return false;
       return m.decisionAction == DecisionAction.storeLongTerm ||
-             m.memoryType == MemoryType.longTerm ||
-             m.memoryType == MemoryType.preference;
+          m.memoryType == MemoryType.longTerm ||
+          m.memoryType == MemoryType.preference;
     }).toList();
   }
 
-  /// Get Temporary memories (time-bound tasks, transient info, parking)
+  /// Get Temporary memories (time-bound tasks, transient info, temporary reminders)
   List<Memory> getTemporaryMemories() {
     final all = getAllMemories();
     return all.where((m) {
       if (m.decisionAction == DecisionAction.discard) return false;
-      if (m.isReminder) return false;
+      if (m.decisionAction == DecisionAction.storeLongTerm) return false;
+      if (m.memoryType == MemoryType.longTerm) return false;
       return m.decisionAction == DecisionAction.storeTemporary ||
-             m.memoryType == MemoryType.temporaryTask ||
-             m.expiresAt != null;
+          m.memoryType == MemoryType.temporaryTask ||
+          m.expiresAt != null;
     }).toList();
   }
 
-  /// Get Reminders (sorted by due time ascending, then creation time)
+  /// Total saved memories shown in Memories section
+  int getSavedMemoriesCount() {
+    return getLongTermMemories().length + getTemporaryMemories().length;
+  }
+
+  /// Get all Reminders & Tasks (sorted by due time ascending, then creation time)
   List<Memory> getReminders({bool activeOnly = false}) {
     final all = getAllMemories();
     final reminders = all.where((m) {
-      if (!m.isReminder) return false;
+      if (m.decisionAction == DecisionAction.discard) return false;
+      final isTask = m.isReminder ||
+          m.category == MemoryCategory.task ||
+          m.type.toLowerCase() == 'task' ||
+          m.type.toLowerCase() == 'todo';
+      if (!isTask) return false;
       if (activeOnly) return m.status == MemoryStatus.active;
       return true;
     }).toList();
@@ -94,6 +112,9 @@ class DatabaseService {
 
     return reminders;
   }
+
+  /// Number of active/pending tasks remaining
+  int getPendingTasksCount() => getReminders(activeOnly: true).length;
 
   /// Toggle reminder completion status
   Future<void> toggleReminderStatus(String id) async {
