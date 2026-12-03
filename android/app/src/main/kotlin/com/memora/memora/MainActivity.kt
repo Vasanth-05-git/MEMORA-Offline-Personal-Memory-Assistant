@@ -72,8 +72,9 @@ class MainActivity : FlutterActivity() {
                         val summary = call.argument<String>("summary") ?: ""
                         val triggerAtMillis = call.argument<Long>("triggerAtMillis") ?: (System.currentTimeMillis() + 60000L)
                         val notifyMode = call.argument<String>("notifyMode") ?: "alarm"
+                        val recurrenceRule = call.argument<String>("recurrenceRule") ?: ""
                         
-                        ReminderReceiver.scheduleReminder(this, id, title, summary, triggerAtMillis, notifyMode)
+                        ReminderReceiver.scheduleReminder(this, id, title, summary, triggerAtMillis, notifyMode, recurrenceRule)
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("REMINDER_SCHEDULE_ERROR", e.message, null)

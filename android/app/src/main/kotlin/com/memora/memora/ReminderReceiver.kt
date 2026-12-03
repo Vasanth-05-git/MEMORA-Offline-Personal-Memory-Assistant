@@ -29,6 +29,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val EXTRA_TITLE = "reminder_title"
         const val EXTRA_SUMMARY = "reminder_summary"
         const val EXTRA_NOTIFY_MODE = "notify_mode"
+        const val EXTRA_RECURRENCE_RULE = "recurrence_rule"
 
         fun scheduleReminder(
             context: Context,
@@ -36,7 +37,8 @@ class ReminderReceiver : BroadcastReceiver() {
             title: String,
             summary: String,
             triggerAtMillis: Long,
-            notifyMode: String = "alarm"
+            notifyMode: String = "alarm",
+            recurrenceRule: String = ""
         ) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(context, ReminderReceiver::class.java).apply {
@@ -45,6 +47,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SUMMARY, summary)
                 putExtra(EXTRA_NOTIFY_MODE, notifyMode)
+                putExtra(EXTRA_RECURRENCE_RULE, recurrenceRule)
             }
 
             val requestCode = id.hashCode()
@@ -103,6 +106,28 @@ class ReminderReceiver : BroadcastReceiver() {
         val summary = intent.getStringExtra(EXTRA_SUMMARY) ?: "Time for your scheduled reminder!"
         val id = intent.getStringExtra(EXTRA_ID) ?: System.currentTimeMillis().toString()
         val notifyMode = intent.getStringExtra(EXTRA_NOTIFY_MODE) ?: "alarm"
+        val recurrenceRule = intent.getStringExtra(EXTRA_RECURRENCE_RULE) ?: ""
+
+        // If recurring ("daily", "weekly", "hourly"), schedule the next occurrence automatically (Section III-G)
+        if (recurrenceRule.isNotEmpty()) {
+            val intervalMs = when (recurrenceRule.lowercase()) {
+                "hourly" -> 60L * 60L * 1000L
+                "weekly" -> 7L * 24L * 60L * 60L * 1000L
+                "daily" -> 24L * 60L * 60L * 1000L
+                else -> 0L
+            }
+            if (intervalMs > 0L) {
+                scheduleReminder(
+                    context,
+                    id,
+                    title,
+                    summary,
+                    System.currentTimeMillis() + intervalMs,
+                    notifyMode,
+                    recurrenceRule
+                )
+            }
+        }
 
         // 1. Wake the device screen
         var screenLock: PowerManager.WakeLock? = null

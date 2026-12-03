@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../services/embedding_service.dart';
+
 /// Memory Type classification (IEEE Conference Paper Table I)
 enum MemoryType {
+  ephemeral,
   longTerm,
   temporaryTask,
   preference,
@@ -22,6 +25,7 @@ enum MemoryCategory {
 
 /// Memory Lifecycle Status (IEEE Conference Paper Table I)
 enum MemoryStatus {
+  pending,
   active,
   completed,
   expired,
@@ -63,15 +67,19 @@ class Memory {
   final MemoryType memoryType;
   final MemoryCategory category;
   final MemoryStatus status;
-  final double importanceScore;     // I in Eq. 1 [0, 1]
-  final double redundancyScore;     // D in Eq. 1 [0, 1]
-  final double temporalDecayScore; // T in Eq. 1 [0, 1]
-  final double confidenceScore;    // C in Eq. 1 [0, 1]
-  final double memorabilityScore;  // M in Eq. 1 [0, 1]
+  final double importanceScore;          // I in Eq. 1 [0, 1]
+  final double redundancyScore;          // D in Eq. 1 [0, 1]
+  final double temporalDecayScore;       // T in Eq. 1 [0, 1]
+  final double contextualRelevanceScore; // C in Eq. 1 [0, 1]
+  final double confidenceScore;          // Classification confidence [0, 1]
+  final double memorabilityScore;        // M in Eq. 1 [0, 1]
   final DecisionAction decisionAction;
-  final String? targetMemoryId;    // ID of memory to update if D >= 0.65
+  final String? targetMemoryId;          // ID of memory to update if D >= 0.65
   final ReminderNotifyMode reminderNotifyMode;
   final bool needsNotifyMethodChoice;
+  final String source;                   // Interaction source: voice, wake_word, manual
+  final String? recurrenceRule;          // null | 'daily' | 'weekly' | 'hourly'
+  final List<double>? embedding;         // Offline 256-dim vector (Table I)
 
   Memory({
     String? id,
@@ -94,17 +102,22 @@ class Memory {
     double? temporalDecayScore,
     double? temporalSpecificity,
     double? relevance,
+    double? contextualRelevanceScore,
     double? confidenceScore,
     double? memorabilityScore,
     this.decisionAction = DecisionAction.storeLongTerm,
     this.targetMemoryId,
     this.reminderNotifyMode = ReminderNotifyMode.alarm,
     this.needsNotifyMethodChoice = false,
+    this.source = 'voice',
+    this.recurrenceRule,
+    this.embedding,
   })  : id = id ?? (DateTime.now().millisecondsSinceEpoch.toString() + Random().nextInt(1000).toString()),
         createdAt = createdAt ?? DateTime.now(),
         importanceScore = importanceScore ?? importance ?? 0.5,
         redundancyScore = redundancyScore ?? 0.0,
         temporalDecayScore = temporalDecayScore ?? temporalSpecificity ?? 0.5,
+        contextualRelevanceScore = contextualRelevanceScore ?? 0.5,
         confidenceScore = confidenceScore ?? 0.85,
         memorabilityScore = memorabilityScore ?? (importance != null ? ((importance + (temporalSpecificity ?? 0.5)) / 2) : 0.5);
 
@@ -174,12 +187,17 @@ class Memory {
     double? importanceScore,
     double? redundancyScore,
     double? temporalDecayScore,
+    double? contextualRelevanceScore,
     double? confidenceScore,
     double? memorabilityScore,
     DecisionAction? decisionAction,
     String? targetMemoryId,
     ReminderNotifyMode? reminderNotifyMode,
     bool? needsNotifyMethodChoice,
+    String? source,
+    String? recurrenceRule,
+    bool clearRecurrenceRule = false,
+    List<double>? embedding,
     bool clearExpiresAt = false,
   }) {
     return Memory(
@@ -200,12 +218,16 @@ class Memory {
       importanceScore: importanceScore ?? this.importanceScore,
       redundancyScore: redundancyScore ?? this.redundancyScore,
       temporalDecayScore: temporalDecayScore ?? this.temporalDecayScore,
+      contextualRelevanceScore: contextualRelevanceScore ?? this.contextualRelevanceScore,
       confidenceScore: confidenceScore ?? this.confidenceScore,
       memorabilityScore: memorabilityScore ?? this.memorabilityScore,
       decisionAction: decisionAction ?? this.decisionAction,
       targetMemoryId: targetMemoryId ?? this.targetMemoryId,
       reminderNotifyMode: reminderNotifyMode ?? this.reminderNotifyMode,
       needsNotifyMethodChoice: needsNotifyMethodChoice ?? this.needsNotifyMethodChoice,
+      source: source ?? this.source,
+      recurrenceRule: clearRecurrenceRule ? null : (recurrenceRule ?? this.recurrenceRule),
+      embedding: embedding ?? this.embedding,
     );
   }
 
@@ -276,11 +298,17 @@ class Memory {
       importanceScore: (json['importanceScore'] as num?)?.toDouble() ?? 0.5,
       redundancyScore: (json['redundancyScore'] as num?)?.toDouble() ?? 0.0,
       temporalDecayScore: (json['temporalDecayScore'] as num?)?.toDouble() ?? 0.5,
+      contextualRelevanceScore: (json['contextualRelevanceScore'] as num?)?.toDouble() ?? 0.5,
       confidenceScore: (json['confidenceScore'] as num?)?.toDouble() ?? 0.85,
       memorabilityScore: (json['memorabilityScore'] as num?)?.toDouble() ?? 0.5,
       decisionAction: parseAction(json['decisionAction'] as String?),
       targetMemoryId: json['targetMemoryId'] as String?,
       reminderNotifyMode: parseNotifyMode(json['reminderNotifyMode'] as String?),
+      source: json['source'] as String? ?? 'voice',
+      recurrenceRule: json['recurrenceRule'] as String?,
+      embedding: (json['embedding'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList(),
     );
   }
 
@@ -303,39 +331,108 @@ class Memory {
       'importanceScore': importanceScore,
       'redundancyScore': redundancyScore,
       'temporalDecayScore': temporalDecayScore,
+      'contextualRelevanceScore': contextualRelevanceScore,
       'confidenceScore': confidenceScore,
       'memorabilityScore': memorabilityScore,
       'decisionAction': decisionAction.name,
       'targetMemoryId': targetMemoryId,
       'reminderNotifyMode': reminderNotifyMode.name,
+      'source': source,
+      'recurrenceRule': recurrenceRule,
+      'embedding': embedding,
     };
   }
 
   // ────────────────────────────────────────────────────────────
   //  EQUATION (1): MEMORABILITY FORMULATION & DECISION ENGINE
   //  M = w1*I + w2*R + w3*T + w4*C - w5*D
+  //  where w1..w4 sum to 1.0 over positive factors
   // ────────────────────────────────────────────────────────────
 
   static double calculateMemorability({
     required double importance,
     required double relevance,
     required double temporalDecay,
-    required double confidence,
+    double contextualRelevance = 0.50,
+    double confidence = 0.85,
     required double redundancy,
   }) {
-    const w1 = 0.35; // Importance
-    const w2 = 0.20; // Relevance / Retention
-    const w3 = 0.20; // Temporal utility
-    const w4 = 0.15; // Confidence
-    const w5 = 0.25; // Redundancy penalty
+    const w1 = 0.35; // Importance (I)
+    const w2 = 0.25; // Future Relevance (R)
+    const w3 = 0.25; // Temporal Persistence (T)
+    const w4 = 0.15; // Contextual Relevance (C)  -> w1+w2+w3+w4 = 1.00
+    const w5 = 0.25; // Redundancy penalty (D)
 
+    final cFactor = ((contextualRelevance * 0.7) + (confidence * 0.3)).clamp(0.0, 1.0);
     final score = (w1 * importance) +
         (w2 * relevance) +
         (w3 * temporalDecay) +
-        (w4 * confidence) -
+        (w4 * cFactor) -
         (w5 * redundancy);
 
     return score.clamp(0.0, 1.0);
+  }
+
+  /// Calculates Contextual Relevance (C in Eq. 1) against active user memories and recent turns.
+  static double calculateContextualRelevance({
+    required String text,
+    required List<Memory> existingMemories,
+    List<String>? recentUtterances,
+  }) {
+    if (existingMemories.isEmpty && (recentUtterances == null || recentUtterances.isEmpty)) {
+      return 0.40;
+    }
+    final queryEmb = EmbeddingService.embed(text);
+    double maxSim = 0.0;
+
+    for (final m in existingMemories.take(25)) {
+      if (m.decisionAction == DecisionAction.discard) continue;
+      final memEmb = (m.embedding != null && m.embedding!.isNotEmpty)
+          ? m.embedding!
+          : EmbeddingService.embed('${m.title} ${m.summary}');
+      final sim = EmbeddingService.cosineSimilarity(queryEmb, memEmb);
+      if (sim > maxSim) maxSim = sim;
+    }
+
+    if (recentUtterances != null) {
+      for (final u in recentUtterances) {
+        final sim = EmbeddingService.cosineSimilarity(queryEmb, EmbeddingService.embed(u));
+        if (sim > maxSim) maxSim = sim;
+      }
+    }
+
+    return maxSim.clamp(0.20, 1.0);
+  }
+
+  /// Resolves follow-up references like "remind me about that tomorrow at 9 AM"
+  /// using the short conversational context window (Section III-C).
+  static String resolveWithContextWindow(String transcript, List<String> recentUtterances) {
+    if (recentUtterances.isEmpty) return transcript;
+    final lower = transcript.toLowerCase().trim();
+    final hasDeictic = RegExp(r'\b(that|it|this|the\s+same)\b').hasMatch(lower);
+    if (!hasDeictic || transcript.split(RegExp(r'\s+')).length > 11) {
+      return transcript;
+    }
+    final lastTopic = recentUtterances.last.trim();
+    if (lastTopic.isEmpty || lastTopic.toLowerCase() == lower) return transcript;
+    return '$transcript (context: $lastTopic)';
+  }
+
+  /// Extracts recurrence rule from natural expressions ("every day", "daily", "weekly", "every hour").
+  static String? parseRecurrenceRule(String text) {
+    final lower = text.toLowerCase();
+    if (RegExp(r'\b(every\s+day|everyday|daily|every\s+morning|every\s+evening|every\s+night)\b')
+        .hasMatch(lower)) {
+      return 'daily';
+    }
+    if (RegExp(r'\b(every\s+week|weekly|every\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b')
+        .hasMatch(lower)) {
+      return 'weekly';
+    }
+    if (RegExp(r'\b(every\s+hour|hourly)\b').hasMatch(lower)) {
+      return 'hourly';
+    }
+    return null;
   }
 
   /// Parses natural time expressions from transcript (e.g. "in 15 minutes", "at 4 pm", "tomorrow at 9")
@@ -387,6 +484,20 @@ class Memory {
       if (lower.contains('evening') || lower.contains('night')) hour = 20;
       if (lower.contains('afternoon')) hour = 14;
       return DateTime(now.year, now.month, now.day + 1, hour, 0);
+    }
+
+    // 5b. Recurring daily/morning/evening without explicit clock number
+    final rec = parseRecurrenceRule(lower);
+    if (rec != null) {
+      int hour = 9;
+      if (lower.contains('evening') || lower.contains('night')) hour = 20;
+      if (lower.contains('afternoon')) hour = 14;
+      if (rec == 'hourly') return now.add(const Duration(hours: 1));
+      var target = DateTime(now.year, now.month, now.day, hour, 0);
+      if (target.isBefore(now)) {
+        target = target.add(Duration(days: rec == 'weekly' ? 7 : 1));
+      }
+      return target;
     }
 
     // 6. Generic reminder/notification fallback (default 1 hour if user asked without exact time)
@@ -533,28 +644,39 @@ class Memory {
   static Memory buildFromTranscript({
     required String transcript,
     List<Memory>? existingMemories,
+    List<String>? recentUtterances,
+    String source = 'voice',
   }) {
-    final lower = transcript.toLowerCase();
+    final resolvedTranscript = (recentUtterances != null && recentUtterances.isNotEmpty)
+        ? resolveWithContextWindow(transcript, recentUtterances)
+        : transcript;
+    final lower = resolvedTranscript.toLowerCase();
     final memories = existingMemories ?? [];
 
     // 1. Redundancy & Correction Check (D)
     final redundancyResult = calculateRedundancy(
-      text: transcript,
+      text: resolvedTranscript,
       existingMemories: memories,
     );
     final redundancyScore = redundancyResult.score;
     final matchedMemory = redundancyResult.matchedMemory;
 
+    final ctxRelevance = calculateContextualRelevance(
+      text: resolvedTranscript,
+      existingMemories: memories,
+      recentUtterances: recentUtterances,
+    );
+
     // Check if this is an explicit update or high redundancy update
     if (redundancyScore >= 0.65 && matchedMemory != null) {
-      final updatedTitle = _createTitle(transcript);
+      final updatedTitle = _createTitle(resolvedTranscript);
       return Memory(
         id: matchedMemory.id, // Target ID to update in-place
-        originalTranscript: transcript,
+        originalTranscript: resolvedTranscript,
         title: updatedTitle,
-        summary: transcript,
-        spokenResponse: "Got it. I've updated your memory: $transcript.",
-        tags: _extractTags(transcript),
+        summary: resolvedTranscript,
+        spokenResponse: "Got it. I've updated your memory: $resolvedTranscript.",
+        tags: _extractTags(resolvedTranscript),
         type: matchedMemory.type,
         memoryType: matchedMemory.memoryType,
         category: matchedMemory.category,
@@ -562,19 +684,24 @@ class Memory {
         importanceScore: matchedMemory.importanceScore,
         redundancyScore: redundancyScore,
         temporalDecayScore: matchedMemory.temporalDecayScore,
+        contextualRelevanceScore: ctxRelevance,
         confidenceScore: 0.95,
         memorabilityScore: 0.85,
         decisionAction: DecisionAction.updateMemory,
         targetMemoryId: matchedMemory.id,
+        source: source,
+        embedding: EmbeddingService.embed(resolvedTranscript),
       );
     }
 
-    // 2. Reminder Detection & Due Time Calculation
-    final dueTime = parseTimeExpression(transcript);
-    final isReminderStatement = hasReminderOrNotificationIntent(lower) || dueTime != null;
+    // 2. Reminder Detection & Due Time Calculation (with recurring schedule support)
+    final dueTime = parseTimeExpression(resolvedTranscript);
+    final recurrenceRule = parseRecurrenceRule(resolvedTranscript);
+    final isReminderStatement =
+        hasReminderOrNotificationIntent(lower) || dueTime != null || recurrenceRule != null;
 
     if (isReminderStatement && dueTime != null) {
-      final cleanText = transcript
+      final cleanText = resolvedTranscript
           .replaceFirst(
             RegExp(
               r"^(?:please\s+)?(?:(?:remind|remaind|recall|recollect|prompt|alert|notify|inform|warn|advise|cue|signal)\s+(?:me\s+)?(?:about\s+|to\s+|that\s+)?|"
@@ -585,44 +712,51 @@ class Memory {
             '',
           )
           .trim();
-      final summary = cleanText.isNotEmpty ? cleanText : transcript;
+      final summary = cleanText.isNotEmpty ? cleanText : resolvedTranscript;
       final title = _createTitle(summary);
 
       final hasVoicePref = RegExp(r'\b(voice|speak|spoken|say\s+it|read\s+it|talk|tts)\b').hasMatch(lower);
       final notifyMode = hasVoicePref ? ReminderNotifyMode.voice : ReminderNotifyMode.alarm;
 
       final hasExplicitTemp = RegExp(r'\b(temporary|temp|for\s+today|one\s+time)\b').hasMatch(lower);
-      final hasExplicitPerm = RegExp(r'\b(permanent|permanently|forever)\b').hasMatch(lower);
+      final hasExplicitPerm = RegExp(r'\b(permanent|permanently|forever)\b').hasMatch(lower) ||
+          recurrenceRule != null; // Recurring reminders persist by default
       final needsChoice = !hasExplicitTemp && !hasExplicitPerm;
       final memType = hasExplicitTemp ? MemoryType.temporaryTask : MemoryType.longTerm;
       final expiresAt = hasExplicitTemp ? dueTime.add(const Duration(hours: 24)) : null;
 
       final spoken = needsChoice
           ? "I've noted your reminder: $summary. Would you like this reminder to be temporary or permanent?"
-          : (hasExplicitTemp
-              ? "Got it. I've set a temporary reminder: $summary."
-              : "Got it. I've set a permanent reminder: $summary.");
+          : (recurrenceRule != null
+              ? "Got it. I've set a $recurrenceRule reminder: $summary."
+              : (hasExplicitTemp
+                  ? "Got it. I've set a temporary reminder: $summary."
+                  : "Got it. I've set a permanent reminder: $summary."));
 
       return Memory(
-        originalTranscript: transcript,
+        originalTranscript: resolvedTranscript,
         title: title,
         summary: summary,
         spokenResponse: spoken,
-        tags: _extractTags(transcript)..add('reminder'),
+        tags: _extractTags(resolvedTranscript)..add('reminder'),
         type: 'Reminder',
         dueTime: dueTime,
         expiresAt: expiresAt,
         memoryType: memType,
-        category: _detectCategory(transcript),
-        status: MemoryStatus.active,
+        category: _detectCategory(resolvedTranscript),
+        status: MemoryStatus.pending,
         importanceScore: 0.85,
         redundancyScore: redundancyScore,
         temporalDecayScore: 0.90,
+        contextualRelevanceScore: ctxRelevance,
         confidenceScore: 0.90,
         memorabilityScore: 0.85,
         decisionAction: DecisionAction.executeReminder,
         reminderNotifyMode: notifyMode,
         needsNotifyMethodChoice: needsChoice,
+        source: source,
+        recurrenceRule: recurrenceRule,
+        embedding: EmbeddingService.embed(summary),
       );
     }
 
@@ -632,15 +766,15 @@ class Memory {
         lower.contains('temporary');
 
     if (isTransient) {
-      final title = _createTitle(transcript);
+      final title = _createTitle(resolvedTranscript);
       final expiresAt = DateTime.now().add(const Duration(hours: 24)); // Auto-expires in 24 hours
 
       return Memory(
-        originalTranscript: transcript,
+        originalTranscript: resolvedTranscript,
         title: title,
-        summary: transcript,
-        spokenResponse: "I noted: $transcript. Would you like to save this message as temporary, permanent, or not save it?",
-        tags: _extractTags(transcript)..add('temporary'),
+        summary: resolvedTranscript,
+        spokenResponse: "I noted: $resolvedTranscript. Would you like to save this message as temporary, permanent, or not save it?",
+        tags: _extractTags(resolvedTranscript)..add('temporary'),
         type: 'Note',
         expiresAt: expiresAt,
         memoryType: MemoryType.temporaryTask,
@@ -649,9 +783,12 @@ class Memory {
         importanceScore: 0.60,
         redundancyScore: redundancyScore,
         temporalDecayScore: 0.70,
+        contextualRelevanceScore: ctxRelevance,
         confidenceScore: 0.90,
         memorabilityScore: 0.55,
         decisionAction: DecisionAction.askConfirmation,
+        source: source,
+        embedding: EmbeddingService.embed(resolvedTranscript),
       );
     }
 
@@ -681,6 +818,7 @@ class Memory {
       importance: importance,
       relevance: relevance,
       temporalDecay: temporalDecay,
+      contextualRelevance: ctxRelevance,
       confidence: confidence,
       redundancy: redundancyScore,
     );
@@ -702,30 +840,33 @@ class Memory {
       memType = MemoryType.temporaryTask;
     } else {
       action = DecisionAction.discard;
-      memType = MemoryType.fact;
+      memType = MemoryType.ephemeral;
     }
 
-    final typeLabel = _detectType(transcript);
-    final tags = _extractTags(transcript);
-    final title = _createTitle(transcript);
+    final typeLabel = _detectType(resolvedTranscript);
+    final tags = _extractTags(resolvedTranscript);
+    final title = _createTitle(resolvedTranscript);
 
     return Memory(
-      originalTranscript: transcript,
+      originalTranscript: resolvedTranscript,
       title: title,
-      summary: transcript,
-      spokenResponse: "Got it. I've saved that to your memories: $transcript.",
+      summary: resolvedTranscript,
+      spokenResponse: "Got it. I've saved that to your memories: $resolvedTranscript.",
       tags: tags,
       type: typeLabel,
       expiresAt: expiresAt,
       memoryType: memType,
-      category: _detectCategory(transcript),
+      category: _detectCategory(resolvedTranscript),
       status: MemoryStatus.active,
       importanceScore: importance,
       redundancyScore: redundancyScore,
       temporalDecayScore: temporalDecay,
+      contextualRelevanceScore: ctxRelevance,
       confidenceScore: confidence,
       memorabilityScore: mScore,
       decisionAction: action,
+      source: source,
+      embedding: EmbeddingService.embed(resolvedTranscript),
     );
   }
 

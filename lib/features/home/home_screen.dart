@@ -53,6 +53,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Memory? _structuredMemory;
   String? _queryAnswer;
   List<Memory> _queryMatchedMemories = [];
+  final List<String> _contextWindow = [];
+  bool _lastTriggeredByWakeWord = false;
 
   HomeState _state = HomeState.initializing;
   Duration _recordingDuration = Duration.zero;
@@ -157,8 +159,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  /// Handle mic button tap
-  Future<void> _onMicTap() async {
+  /// Handle mic button tap or wake word trigger
+  Future<void> _onMicTap({bool fromWakeWord = false}) async {
+    _lastTriggeredByWakeWord = fromWakeWord;
     switch (_state) {
       case HomeState.idle:
       case HomeState.recorded:
@@ -312,10 +315,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               return;
             }
 
+            // Push into rolling 3-turn short conversational context window (Section III-C)
+            final prevTurns = List<String>.from(_contextWindow);
+            _contextWindow.add(_transcribedText!);
+            if (_contextWindow.length > 3) {
+              _contextWindow.removeAt(0);
+            }
+
             // Fast deterministic intent/entity/memory extraction (< 2ms, avoids 5-8s Qwen JSON overhead)
             final finalMemory = Memory.buildFromTranscript(
               transcript: _transcribedText!,
               existingMemories: _dbService.getAllMemories(),
+              recentUtterances: prevTurns,
+              source: _lastTriggeredByWakeWord ? 'wake_word' : 'voice',
             );
 
             if (mounted) {
@@ -337,6 +349,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     summary: finalMemory.summary,
                     triggerAt: finalMemory.dueTime!,
                     notifyMode: finalMemory.reminderNotifyMode.name,
+                    recurrenceRule: finalMemory.recurrenceRule ?? '',
                   );
                   await _dbService.saveMemory(finalMemory);
                   setState(() {
@@ -588,6 +601,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         summary: resolved.summary,
         triggerAt: resolved.dueTime!,
         notifyMode: resolved.reminderNotifyMode.name,
+        recurrenceRule: resolved.recurrenceRule ?? '',
       );
     }
     await _dbService.saveMemory(resolved);
@@ -643,7 +657,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _wakeWordService.startListening(
         onTriggered: () {
           if (mounted && (_state == HomeState.idle || _state == HomeState.result || _state == HomeState.recorded)) {
-            _onMicTap();
+            _onMicTap(fromWakeWord: true);
           }
         },
       );
@@ -735,7 +749,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final started = await _wakeWordService.startListening(
       onTriggered: () {
         if (mounted && (_state == HomeState.idle || _state == HomeState.result || _state == HomeState.recorded)) {
-          _onMicTap();
+          _onMicTap(fromWakeWord: true);
         }
       },
     );
@@ -808,7 +822,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       isTriggered
                           ? 'Wake Word Detected!'
                           : (isListening
-                              ? 'Hands-Free Active (Say "Jarvis" or "Alexa")'
+                              ? 'Hands-Free Active (${WakeWordService.labelForWakeWord(_wakeWordService.preferredWakeWord)})'
                               : 'Hands-Free Wake Word: Off (Tap to Enable)'),
                       style: TextStyle(
                         color: isListening ? activeColor : AppColors.textTertiary,

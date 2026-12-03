@@ -54,12 +54,14 @@ class HandsFreePlatformService {
 
   /// Schedules a native Android exact alarm or voice notification that fires at [triggerAt]
   /// even when the screen is locked and app is in background.
+  /// Supports optional [recurrenceRule] ('daily', 'weekly', 'hourly').
   static Future<void> scheduleNativeReminder({
     required String id,
     required String title,
     required String summary,
     required DateTime triggerAt,
     String notifyMode = 'alarm',
+    String recurrenceRule = '',
   }) async {
     if (Platform.isAndroid) {
       try {
@@ -69,8 +71,9 @@ class HandsFreePlatformService {
           'summary': summary,
           'triggerAtMillis': triggerAt.millisecondsSinceEpoch,
           'notifyMode': notifyMode,
+          'recurrenceRule': recurrenceRule,
         });
-        print('[HandsFreePlatformService] Scheduled native $notifyMode reminder for $triggerAt');
+        print('[HandsFreePlatformService] Scheduled native $notifyMode reminder (repeat=$recurrenceRule) for $triggerAt');
       } catch (e) {
         print('[HandsFreePlatformService] Failed to schedule native reminder: $e');
       }

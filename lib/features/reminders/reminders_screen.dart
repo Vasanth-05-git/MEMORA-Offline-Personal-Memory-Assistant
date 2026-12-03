@@ -61,8 +61,9 @@ class _RemindersScreenState extends State<RemindersScreen>
     });
   }
 
-  List<Memory> get _activeReminders =>
-      _allReminders.where((r) => r.status == MemoryStatus.active).toList();
+  List<Memory> get _activeReminders => _allReminders
+      .where((r) => r.status == MemoryStatus.active || r.status == MemoryStatus.pending)
+      .toList();
 
   List<Memory> get _completedReminders =>
       _allReminders.where((r) => r.status == MemoryStatus.completed).toList();
@@ -287,7 +288,10 @@ class _RemindersScreenState extends State<RemindersScreen>
                           ),
                     ),
                     const SizedBox(height: 6),
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         // Due Time Badge
                         if (dueStr != null) ...[
@@ -365,6 +369,33 @@ class _RemindersScreenState extends State<RemindersScreen>
                             ],
                           ),
                         ),
+                        if (reminder.recurrenceRule != null &&
+                            reminder.recurrenceRule!.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppColors.success.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Iconsax.repeat, size: 10, color: AppColors.success),
+                                const SizedBox(width: 3),
+                                Text(
+                                  reminder.recurrenceRule![0].toUpperCase() +
+                                      reminder.recurrenceRule!.substring(1),
+                                  style: const TextStyle(
+                                    color: AppColors.success,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ],
@@ -496,6 +527,7 @@ class _RemindersScreenState extends State<RemindersScreen>
         existingReminder?.dueTime ?? DateTime.now().add(const Duration(hours: 1));
     ReminderNotifyMode selectedNotifyMode =
         existingReminder?.reminderNotifyMode ?? ReminderNotifyMode.alarm;
+    String selectedRecurrence = existingReminder?.recurrenceRule ?? '';
 
     showModalBottomSheet(
       context: context,
@@ -750,6 +782,63 @@ class _RemindersScreenState extends State<RemindersScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 16),
+
+                  // ── Repeat / Recurring Schedule (Section III-G) ──
+                  const Text(
+                    'Repeat:',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final opt in [
+                        (rule: '', label: 'Once'),
+                        (rule: 'daily', label: 'Daily'),
+                        (rule: 'weekly', label: 'Weekly'),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: opt.rule == 'weekly' ? 0 : 8),
+                            child: InkWell(
+                              onTap: () => setModalState(() => selectedRecurrence = opt.rule),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 9),
+                                decoration: BoxDecoration(
+                                  color: selectedRecurrence == opt.rule
+                                      ? AppColors.success.withValues(alpha: 0.16)
+                                      : AppColors.surface,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: selectedRecurrence == opt.rule
+                                        ? AppColors.success
+                                        : AppColors.surfaceBorder,
+                                  ),
+                                ),
+                                child: Text(
+                                  opt.label,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: selectedRecurrence == opt.rule
+                                        ? AppColors.success
+                                        : AppColors.textSecondary,
+                                    fontSize: 12,
+                                    fontWeight: selectedRecurrence == opt.rule
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
@@ -768,6 +857,8 @@ class _RemindersScreenState extends State<RemindersScreen>
                             summary: text,
                             dueTime: selectedTime,
                             reminderNotifyMode: selectedNotifyMode,
+                            recurrenceRule: selectedRecurrence.isEmpty ? null : selectedRecurrence,
+                            clearRecurrenceRule: selectedRecurrence.isEmpty,
                             updatedAt: DateTime.now(),
                           );
                           await HandsFreePlatformService.cancelNativeReminder(updated.id);
@@ -777,6 +868,7 @@ class _RemindersScreenState extends State<RemindersScreen>
                             summary: updated.summary,
                             triggerAt: selectedTime,
                             notifyMode: selectedNotifyMode.name,
+                            recurrenceRule: selectedRecurrence,
                           );
                           await _dbService.updateMemory(updated);
                         } else {
@@ -795,6 +887,8 @@ class _RemindersScreenState extends State<RemindersScreen>
                             temporalSpecificity: 0.9,
                             dueTime: selectedTime,
                             reminderNotifyMode: selectedNotifyMode,
+                            source: 'manual',
+                            recurrenceRule: selectedRecurrence.isEmpty ? null : selectedRecurrence,
                           );
                           await HandsFreePlatformService.scheduleNativeReminder(
                             id: newReminder.id,
@@ -802,6 +896,7 @@ class _RemindersScreenState extends State<RemindersScreen>
                             summary: newReminder.summary,
                             triggerAt: selectedTime,
                             notifyMode: selectedNotifyMode.name,
+                            recurrenceRule: selectedRecurrence,
                           );
                           await _dbService.saveMemory(newReminder);
                         }

@@ -1,53 +1,111 @@
+import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import '../models/memory.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
-/// Database Service for MEMORA
+import '../models/memory.dart';
+import 'embedding_service.dart';
+
+/// Encrypted Local Database & Semantic Vector Store for MEMORA (Sections III-F, IV-C, IV-E).
 ///
-/// Manages Hive local storage with support for:
+/// Manages AES-256 encrypted Hive local storage with:
 /// - Long-Term vs Temporary Memory partitioning
-/// - Reminders Subsystem (Active vs Completed)
-/// - Redundancy checking and memory updating
-/// - Auto-expiration of temporary memories
+/// - Reminders Subsystem (Pending/Active vs Completed, recurring support)
+/// - Offline 256-dim dense embedding cosine similarity search (Eq. 2)
+/// - Seamless one-time migration from legacy unencrypted Hive box
 class DatabaseService {
   static final DatabaseService _instance = DatabaseService._internal();
   factory DatabaseService() => _instance;
   DatabaseService._internal();
 
-  static const String _boxName = 'memories_box';
+  static const String _legacyBoxName = 'memories_box';
+  static const String _encryptedBoxName = 'memories_box_enc';
+
+  bool _isEncrypted = false;
+  bool get isEncrypted => _isEncrypted;
+
+  Future<Uint8List> _loadOrCreateAesKey() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final keyFile = File(p.join(supportDir.path, '.memora_aes.key'));
+    if (await keyFile.exists()) {
+      final bytes = await keyFile.readAsBytes();
+      if (bytes.length == 32) {
+        return Uint8List.fromList(bytes);
+      }
+    }
+    final rng = Random.secure();
+    final newKey = Uint8List.fromList(List.generate(32, (_) => rng.nextInt(256)));
+    await keyFile.writeAsBytes(newKey, flush: true);
+    return newKey;
+  }
 
   Future<void> initialize() async {
     await Hive.initFlutter();
-    await Hive.openBox<Map<dynamic, dynamic>>(_boxName);
+    final key = await _loadOrCreateAesKey();
+    final cipher = HiveAesCipher(key);
+
+    final encBox = await Hive.openBox<Map<dynamic, dynamic>>(
+      _encryptedBoxName,
+      encryptionCipher: cipher,
+    );
+    _isEncrypted = true;
+
+    // One-time migration from unencrypted legacy box without data loss
+    try {
+      final legacyBox = await Hive.openBox<Map<dynamic, dynamic>>(_legacyBoxName);
+      if (legacyBox.isNotEmpty) {
+        for (final keyId in legacyBox.keys) {
+          if (!encBox.containsKey(keyId)) {
+            final raw = legacyBox.get(keyId);
+            if (raw != null) {
+              var mem = Memory.fromJson(Map<String, dynamic>.from(raw));
+              if (mem.embedding == null || mem.embedding!.isEmpty) {
+                mem = mem.copyWith(embedding: EmbeddingService.embed('${mem.title} ${mem.summary}'));
+              }
+              await encBox.put(keyId, mem.toJson());
+            }
+          }
+        }
+        await legacyBox.clear();
+      }
+      await legacyBox.close();
+    } catch (_) {}
   }
+
+  Box<Map<dynamic, dynamic>> get _box =>
+      Hive.box<Map<dynamic, dynamic>>(_encryptedBoxName);
 
   /// Reactive Hive listenable so screens auto-refresh counts & lists when memories change
   ValueListenable<Box<Map<dynamic, dynamic>>> get boxListenable =>
-      Hive.box<Map<dynamic, dynamic>>(_boxName).listenable();
+      _box.listenable();
 
-  /// Save a new memory
+  /// Save a new memory (ensuring its semantic embedding vector is indexed)
   Future<void> saveMemory(Memory memory) async {
-    final box = Hive.box<Map<dynamic, dynamic>>(_boxName);
-    await box.put(memory.id, memory.toJson());
+    final withEmbedding = (memory.embedding == null || memory.embedding!.isEmpty)
+        ? memory.copyWith(embedding: EmbeddingService.embed('${memory.title} ${memory.summary}'))
+        : memory;
+    await _box.put(withEmbedding.id, withEmbedding.toJson());
   }
 
-  /// Update an existing memory
+  /// Update an existing memory (re-computes semantic embedding for updated text)
   Future<void> updateMemory(Memory memory) async {
-    final box = Hive.box<Map<dynamic, dynamic>>(_boxName);
-    final updated = memory.copyWith(updatedAt: DateTime.now());
-    await box.put(updated.id, updated.toJson());
+    final updated = memory.copyWith(
+      updatedAt: DateTime.now(),
+      embedding: EmbeddingService.embed('${memory.title} ${memory.summary}'),
+    );
+    await _box.put(updated.id, updated.toJson());
   }
 
   /// Delete a memory by ID
   Future<void> deleteMemory(String id) async {
-    final box = Hive.box<Map<dynamic, dynamic>>(_boxName);
-    await box.delete(id);
+    await _box.delete(id);
   }
 
   /// Get all stored memories (sorted newest first)
   List<Memory> getAllMemories() {
-    final box = Hive.box<Map<dynamic, dynamic>>(_boxName);
-    final List<Memory> memories = box.values.map((map) {
+    final List<Memory> memories = _box.values.map((map) {
       return Memory.fromJson(Map<String, dynamic>.from(map));
     }).toList();
 
@@ -97,7 +155,9 @@ class DatabaseService {
           m.type.toLowerCase() == 'task' ||
           m.type.toLowerCase() == 'todo';
       if (!isTask) return false;
-      if (activeOnly) return m.status == MemoryStatus.active;
+      if (activeOnly) {
+        return m.status == MemoryStatus.active || m.status == MemoryStatus.pending;
+      }
       return true;
     }).toList();
 
@@ -118,24 +178,25 @@ class DatabaseService {
 
   /// Toggle reminder completion status
   Future<void> toggleReminderStatus(String id) async {
-    final box = Hive.box<Map<dynamic, dynamic>>(_boxName);
-    final raw = box.get(id);
+    final raw = _box.get(id);
     if (raw == null) return;
 
     final mem = Memory.fromJson(Map<String, dynamic>.from(raw));
-    final newStatus = mem.status == MemoryStatus.completed 
-        ? MemoryStatus.active 
+    final newStatus = mem.status == MemoryStatus.completed
+        ? MemoryStatus.active
         : MemoryStatus.completed;
 
     final updated = mem.copyWith(
       status: newStatus,
       updatedAt: DateTime.now(),
     );
-    await box.put(id, updated.toJson());
+    await _box.put(id, updated.toJson());
   }
 
-  /// Search memories matching meaningful keywords in title, summary, transcript, or tags,
-  /// ranked by relevance score (newest/updated first on ties).
+  /// Hybrid Context-Aware Semantic + Lexical Retrieval (Section III-F, Eq. 2).
+  ///
+  /// Embeds [query] into the offline 256-dim vector space, computes Cosine Similarity
+  /// against stored memory embeddings, and combines with keyword match signals.
   List<Memory> searchMemories(String query) {
     final active = getAllMemories()
         .where((m) =>
@@ -146,6 +207,8 @@ class DatabaseService {
 
     if (query.trim().isEmpty) return active;
 
+    final queryEmb = EmbeddingService.embed(query);
+
     const stopWords = {
       'where', 'what', 'when', 'who', 'which', 'how', 'why',
       'is', 'are', 'was', 'were', 'did', 'do', 'does', 'have', 'has', 'had',
@@ -153,7 +216,7 @@ class DatabaseService {
       'the', 'a', 'an', 'my', 'your', 'our', 'i', 'me', 'you',
       'in', 'on', 'at', 'to', 'for', 'of', 'from', 'by', 'with', 'about',
       'it', 'this', 'that', 'there', 'here', 'tell', 'find', 'search',
-      'check', 'show', 'recall', 'please', 'any',
+      'check', 'show', 'recall', 'please', 'any', 'choose', 'chose', 'technology',
     };
 
     final words = query
@@ -163,30 +226,29 @@ class DatabaseService {
         .where((w) => w.length > 1 && !stopWords.contains(w))
         .toSet();
 
-    if (words.isEmpty) return active;
-
-    final scored = <({Memory memory, int score})>[];
+    final scored = <({Memory memory, double score})>[];
     for (final m in active) {
-      final titleLower = m.title.toLowerCase();
-      final summaryLower = m.summary.toLowerCase();
-      final transcriptLower = m.originalTranscript.toLowerCase();
-      final tagsLower = m.tags.join(' ').toLowerCase();
-      final typeLower = m.type.toLowerCase();
+      final memEmb = (m.embedding != null && m.embedding!.isNotEmpty)
+          ? m.embedding!
+          : EmbeddingService.embed('${m.title} ${m.summary} ${m.tags.join(" ")}');
 
-      int score = 0;
-      for (final word in words) {
-        final wordRegex = RegExp('\\b${RegExp.escape(word)}\\b');
-        if (wordRegex.hasMatch(summaryLower) || wordRegex.hasMatch(transcriptLower)) {
-          score += 3;
-        } else if (summaryLower.contains(word) || transcriptLower.contains(word)) {
-          score += 2;
+      final cosSim = EmbeddingService.cosineSimilarity(queryEmb, memEmb).clamp(0.0, 1.0);
+
+      double lexScore = 0.0;
+      if (words.isNotEmpty) {
+        final combined =
+            '${m.title} ${m.summary} ${m.originalTranscript} ${m.tags.join(" ")} ${m.type}'.toLowerCase();
+        int hits = 0;
+        for (final word in words) {
+          if (combined.contains(word)) hits++;
         }
-        if (wordRegex.hasMatch(titleLower)) score += 2;
-        if (tagsLower.contains(word) || typeLower.contains(word)) score += 1;
+        lexScore = hits / words.length;
       }
 
-      if (score > 0) {
-        scored.add((memory: m, score: score));
+      // Weighted fusion: 65% cosine semantic similarity + 35% lexical coverage
+      final totalScore = (cosSim * 0.65) + (lexScore * 0.35);
+      if (totalScore >= 0.14 || lexScore > 0.0) {
+        scored.add((memory: m, score: totalScore));
       }
     }
 

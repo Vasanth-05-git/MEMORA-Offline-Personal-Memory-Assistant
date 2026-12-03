@@ -12,13 +12,15 @@ class LlmService {
   static final LlmService _instance = LlmService._internal();
   factory LlmService() => _instance;
   LlmService._internal();
-  static const String _modelFileName = 'qwen1_5-0_5b-chat-q4_k_m.gguf';
+  static const String _modelFileName = 'qwen2.5-0.5b-instruct-q4_k_m.gguf';
+  static const String _legacyModelFileName = 'qwen1_5-0_5b-chat-q4_k_m.gguf';
   static const String _modelUrl =
-      'https://huggingface.co/Qwen/Qwen1.5-0.5B-Chat-GGUF/resolve/main/qwen1_5-0_5b-chat-q4_k_m.gguf';
+      'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf';
 
   bool _isModelReady = false;
   bool _isDownloading = false;
   bool _isAnalyzing = false;
+  String _loadedModelLabel = 'Qwen 2.5 (0.5B Q4_K_M)';
 
   final _downloadProgressController = StreamController<double>.broadcast();
   final _statusController = StreamController<String>.broadcast();
@@ -28,10 +30,16 @@ class LlmService {
   bool get isModelReady => _isModelReady;
   bool get isDownloading => _isDownloading;
   bool get isAnalyzing => _isAnalyzing;
+  String get activeModelLabel => _loadedModelLabel;
 
   Future<String> get _modelPath async {
     final dir = await getApplicationDocumentsDirectory();
     return p.join(dir.path, _modelFileName);
+  }
+
+  Future<String> get _legacyModelPath async {
+    final dir = await getApplicationDocumentsDirectory();
+    return p.join(dir.path, _legacyModelFileName);
   }
 
   Future<bool> initialize() async {
@@ -41,8 +49,9 @@ class LlmService {
 
       if (await modelFile.exists()) {
         final fileSize = await modelFile.length();
-        if (fileSize > 380 * 1024 * 1024) { 
-          _statusController.add('Loading Language Model...');
+        if (fileSize > 350 * 1024 * 1024) {
+          _loadedModelLabel = 'Qwen 2.5 (0.5B Q4_K_M)';
+          _statusController.add('Loading Qwen 2.5 Language Model...');
           await _initializeEngine(modelPath);
           return true;
         } else {
@@ -51,11 +60,22 @@ class LlmService {
         }
       }
 
-      _statusController.add('Downloading Language Model...');
+      // If an earlier Qwen 1.5 GGUF is already cached offline, load it without forcing re-download
+      final legacyPath = await _legacyModelPath;
+      final legacyFile = File(legacyPath);
+      if (await legacyFile.exists() && await legacyFile.length() > 350 * 1024 * 1024) {
+        _loadedModelLabel = 'Qwen 1.5 (0.5B Q4_K_M cached)';
+        _statusController.add('Loading cached Language Model...');
+        await _initializeEngine(legacyPath);
+        return true;
+      }
+
+      _statusController.add('Downloading Qwen 2.5 Language Model...');
       final downloaded = await _downloadModel(modelPath);
       if (!downloaded) return false;
 
-      _statusController.add('Loading Language Model...');
+      _loadedModelLabel = 'Qwen 2.5 (0.5B Q4_K_M)';
+      _statusController.add('Loading Qwen 2.5 Language Model...');
       await _initializeEngine(modelPath);
       return true;
     } catch (e) {
