@@ -93,6 +93,16 @@ Voice Input (Wake Word / Mic)
 
 ## Installation
 
+### Option 1: Quick Install via Pre-Built APK (Recommended)
+
+No Flutter or Android Studio setup is required to run MEMORA on an Android device:
+
+1. Download the latest `memora-arm64-v8a-release.apk` from the repository's **[Releases](../../releases)** page.
+2. On your Android phone, open the downloaded `.apk` file (enable **Install unknown apps** if prompted).
+3. Grant **Microphone**, **Notifications**, and **Alarms & Reminders** permissions on first launch.
+
+### Option 2: Build from Source (For Developers)
+
 1. **Clone the repository**
    ```bash
    git clone <repository-url>
@@ -111,8 +121,8 @@ Voice Input (Wake Word / Mic)
 
 4. **Build and install the Android APK**
    ```bash
-   flutter build apk --debug
-   adb install -r build/app/outputs/flutter-apk/app-debug.apk
+   flutter build apk --release --split-per-abi
+   adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
    ```
    *(Or run directly on a connected device with `flutter run`.)*
 
