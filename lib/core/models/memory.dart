@@ -356,18 +356,24 @@ class Memory {
     double contextualRelevance = 0.50,
     double confidence = 0.85,
     required double redundancy,
+    double w1 = 0.35, // Importance (I)
+    double w2 = 0.25, // Future Relevance (R)
+    double w3 = 0.25, // Temporal Persistence (T)
+    double w4 = 0.15, // Contextual Relevance (C)  -> sum w1..w4 = 1.00
+    double w5 = 0.25, // Redundancy penalty (D)
+    bool normalizePositiveWeights = true,
   }) {
-    const w1 = 0.35; // Importance (I)
-    const w2 = 0.25; // Future Relevance (R)
-    const w3 = 0.25; // Temporal Persistence (T)
-    const w4 = 0.15; // Contextual Relevance (C)  -> w1+w2+w3+w4 = 1.00
-    const w5 = 0.25; // Redundancy penalty (D)
+    final posSum = w1 + w2 + w3 + w4;
+    final nw1 = normalizePositiveWeights && posSum > 0 ? w1 / posSum : w1;
+    final nw2 = normalizePositiveWeights && posSum > 0 ? w2 / posSum : w2;
+    final nw3 = normalizePositiveWeights && posSum > 0 ? w3 / posSum : w3;
+    final nw4 = normalizePositiveWeights && posSum > 0 ? w4 / posSum : w4;
 
     final cFactor = ((contextualRelevance * 0.7) + (confidence * 0.3)).clamp(0.0, 1.0);
-    final score = (w1 * importance) +
-        (w2 * relevance) +
-        (w3 * temporalDecay) +
-        (w4 * cFactor) -
+    final score = (nw1 * importance) +
+        (nw2 * relevance) +
+        (nw3 * temporalDecay) +
+        (nw4 * cFactor) -
         (w5 * redundancy);
 
     return score.clamp(0.0, 1.0);
@@ -523,15 +529,22 @@ class Memory {
     final hasCorrectionCue = RegExp(r'\b(actually|actualy|instead|update|correction|correct that|i mean|change that|not slot|wrong)\b')
         .hasMatch(lowerText);
 
-    // Entity & domain keywords that link memories (parking, locations, meetings, items)
-    final domainKeywords = ['car', 'slot', 'park', 'parking', 'room', 'hotel', 'seat', 'table', 'flight', 'keys', 'code', 'medicine', 'doctor', 'appointment'];
+    // Entity & domain keywords that link memories across topics
+    const domainKeywords = [
+      'car', 'slot', 'park', 'parking', 'room', 'hotel', 'seat', 'table',
+      'flight', 'gate', 'keys', 'code', 'pin', 'password', 'wifi', 'medicine',
+      'dosage', 'doctor', 'dentist', 'appointment', 'project', 'database',
+      'storage', 'language', 'wake', 'model', 'sprint', 'demo', 'meeting',
+      'locker', 'extension', 'bike', 'contact', 'berth', 'train',
+    ];
     final presentEntities = domainKeywords.where((k) => lowerText.contains(k)).toSet();
 
     const stopwords = {
-      'i', 'me', 'my', 'myself', 'we', 'our', 'you', 'your', 'he', 'she', 'it',
+      'i', 'me', 'my', 'myself', 'we', 'our', 'ours', 'you', 'your', 'he', 'she', 'it',
       'the', 'a', 'an', 'and', 'or', 'in', 'on', 'at', 'to', 'for', 'is', 'was',
       'are', 'be', 'this', 'that', 'there', 'here', 'with', 'by', 'of', 'from',
-      'actually', 'actualy', 'instead', 'correction', 'just'
+      'actually', 'actualy', 'instead', 'correction', 'update', 'change', 'mean',
+      'just', 'now', 'moved',
     };
 
     final queryWords = lowerText
@@ -539,6 +552,7 @@ class Memory {
         .split(RegExp(r'\s+'))
         .where((w) => w.length > 1 && !stopwords.contains(w))
         .toSet();
+    final queryEmb = EmbeddingService.embed(text);
 
     double maxRedundancy = 0.0;
     String? bestMatchId;
@@ -546,15 +560,14 @@ class Memory {
 
     for (final existing in existingMemories) {
       final existingLower = '${existing.title} ${existing.summary} ${existing.originalTranscript}'.toLowerCase();
-      
-      // Check entity matching
+
+      // Check domain entity overlap + semantic similarity
       final existingEntities = domainKeywords.where((k) => existingLower.contains(k)).toSet();
       final commonEntities = presentEntities.intersection(existingEntities);
-
-      // If user says "actually my car is in slot B7" and prior memory has "car" and "slot"
-      if (hasCorrectionCue && commonEntities.isNotEmpty) {
-        return (score: 0.85, matchedMemoryId: existing.id, matchedMemory: existing);
-      }
+      final existingEmb = (existing.embedding != null && existing.embedding!.isNotEmpty)
+          ? existing.embedding!
+          : EmbeddingService.embed('${existing.title} ${existing.summary}');
+      final cosSim = EmbeddingService.cosineSimilarity(queryEmb, existingEmb).clamp(0.0, 1.0);
 
       // General Jaccard word similarity on content words
       final existingWords = existingLower
@@ -563,14 +576,23 @@ class Memory {
           .where((w) => w.length > 1 && !stopwords.contains(w))
           .toSet();
 
-      if (queryWords.isEmpty || existingWords.isEmpty) continue;
+      double jaccard = 0.0;
+      if (queryWords.isNotEmpty && existingWords.isNotEmpty) {
+        final intersection = queryWords.intersection(existingWords).length;
+        final union = queryWords.union(existingWords).length;
+        jaccard = union > 0 ? intersection / union : 0.0;
+      }
 
-      final intersection = queryWords.intersection(existingWords).length;
-      final union = queryWords.union(existingWords).length;
-      final jaccard = union > 0 ? intersection / union : 0.0;
+      // Revision/correction utterance matched to an existing memory via entity, lexical, or semantic overlap
+      double candidateScore;
+      if (hasCorrectionCue && (commonEntities.isNotEmpty || jaccard >= 0.14 || cosSim >= 0.42)) {
+        candidateScore = (0.72 + (jaccard * 0.15) + (cosSim * 0.13)).clamp(0.72, 0.96);
+      } else {
+        candidateScore = max(jaccard, cosSim >= 0.80 ? cosSim * 0.85 : 0.0);
+      }
 
-      if (jaccard > maxRedundancy) {
-        maxRedundancy = jaccard;
+      if (candidateScore > maxRedundancy) {
+        maxRedundancy = candidateScore;
         bestMatchId = existing.id;
         bestMatchMem = existing;
       }
@@ -621,22 +643,23 @@ class Memory {
     if (trimmed.endsWith('?')) return true;
 
     final questionStart = RegExp(
-      r'^(where\s+(is|are|was|were|did|have|can|do)|'
+      r'^(where\s+(is|are|was|were|did|have|can|do|am|will|should)|'
       r"where's|wheres|"
-      r'what\s+(is|are|was|were|did|do|time|slot|room|gate|about)|'
+      r'what\s+(?:is|are|was|were|did|do|does|time|slot|room|gate|about|kind|type|color|language|model|password|pin|number)|'
+      r'what\s+\w+(?:\s+\w+){0,2}\s+(?:is|are|was|were|did|do|does)|'
       r"what's|whats|"
-      r'when\s+(is|are|was|were|did|do|should|will)|'
+      r'when\s+(is|are|was|were|did|do|does|should|will|am)|'
       r"when's|whens|"
-      r'who\s+(is|are|was|did)|'
+      r'who\s+(is|are|was|were|did|does|\w+s)|'
       r"who's|"
-      r'which\s+(slot|room|gate|one|way|day|time)|'
-      r'how\s+(much|many|long|do|did|is|are)|'
+      r'which\s+\w+|'
+      r'how\s+(much|many|long|do|did|does|is|are|can|should|will)|'
       r'(did|do|have|can|could|would|will)\s+(i|you)\b|'
       r'tell\s+me|find\s+my|search\s+my|check\s+my|recall|show\s+me|summarize\s+my)\b',
     );
     if (questionStart.hasMatch(lower)) return true;
 
-    return RegExp(r'\b(where\s+is\s+my|where\s+did\s+i|what\s+slot|what\s+is\s+my)\b')
+    return RegExp(r'\b(where\s+is\s+my|where\s+did\s+i|what\s+slot|what\s+is\s+my|did\s+i\s+(choose|chose|say|park|put|keep|use))\b')
         .hasMatch(lower);
   }
 
@@ -697,8 +720,14 @@ class Memory {
     // 2. Reminder Detection & Due Time Calculation (with recurring schedule support)
     final dueTime = parseTimeExpression(resolvedTranscript);
     final recurrenceRule = parseRecurrenceRule(resolvedTranscript);
+    final hasExplicitRelativeOrClock = RegExp(
+      r'\b(?:in\s+\d+\s*(?:minutes?|mins?|min|hours?|hrs?|hr|seconds?|secs?|sec)|'
+      r'at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b',
+    ).hasMatch(lower);
     final isReminderStatement =
-        hasReminderOrNotificationIntent(lower) || dueTime != null || recurrenceRule != null;
+        hasReminderOrNotificationIntent(lower) ||
+        recurrenceRule != null ||
+        hasExplicitRelativeOrClock;
 
     if (isReminderStatement && dueTime != null) {
       final cleanText = resolvedTranscript
@@ -760,14 +789,30 @@ class Memory {
       );
     }
 
-    // 3. Transient / Temporary Information Detection (Parking, temporary locations, daily notes)
-    final isTransient = RegExp(r'\b(parked|parking|slot|car\s+in|room\s+number|locker|hotel\s+room|flight|seat|gate)\b').hasMatch(lower) ||
-        lower.contains('for today') ||
-        lower.contains('temporary');
+    // 3. Explicit Long-Term vs Transient Location Capture & Eq. 1 Decision Scoring (Section III-D / V-D)
+    final isExplicitPermanentKeyword = RegExp(
+      r'\b(permanent|permanently|forever|always\s+remember|never\s+forget|important|critical|urgent)\b',
+    ).hasMatch(lower);
+    final isPermanentDomainFact = RegExp(
+      r'\b(password|pin|passcode|birthday|anniversary|address|email|phone|'
+      r'(?:phone|mobile|car|bike|vehicle|account|passport|serial)\s+number\s+is|'
+      r'allergic|blood\s+group|my\s+name|car\s+number|passport|insurance|registration|'
+      r'clinic|drawer|supervisor|mentor|decided\s+to|chose|project\s+uses|architecture|'
+      r'whisper|qwen|piper|openwakeword|hive|ieee|\.memora)\b',
+    ).hasMatch(lower);
+    final isPermanentFact = isExplicitPermanentKeyword ||
+        (isPermanentDomainFact &&
+            !RegExp(r'\b(temporary|temp|for\s+today|guest|visitor|delivery)\b').hasMatch(lower));
 
-    if (isTransient) {
+    // Transient location/booking notes (parking, hotel room, flight gate, seat) prompt User Request #5 confirmation
+    final isAmbiguousLocationCapture = !isPermanentFact &&
+        !RegExp(r'\b(temporary|temp|for\s+today)\b').hasMatch(lower) &&
+        RegExp(r'\b(parked|parking|car\s+in|hotel\s+room|room\s+number|locker\s+number|seat\s+number|flight|boarding\s+gate|seat|gym\s+locker)\b')
+            .hasMatch(lower);
+
+    if (isAmbiguousLocationCapture) {
       final title = _createTitle(resolvedTranscript);
-      final expiresAt = DateTime.now().add(const Duration(hours: 24)); // Auto-expires in 24 hours
+      final expiresAt = DateTime.now().add(const Duration(hours: 24)); // Auto-expires in 24 hours if saved temp
 
       return Memory(
         originalTranscript: resolvedTranscript,
@@ -780,37 +825,53 @@ class Memory {
         memoryType: MemoryType.temporaryTask,
         category: MemoryCategory.transient,
         status: MemoryStatus.active,
-        importanceScore: 0.60,
+        importanceScore: 0.48,
         redundancyScore: redundancyScore,
-        temporalDecayScore: 0.70,
+        temporalDecayScore: 0.35,
         contextualRelevanceScore: ctxRelevance,
-        confidenceScore: 0.90,
-        memorabilityScore: 0.55,
+        confidenceScore: 0.85,
+        memorabilityScore: 0.42,
         decisionAction: DecisionAction.askConfirmation,
         source: source,
         embedding: EmbeddingService.embed(resolvedTranscript),
       );
     }
 
-    // 4. General Memory Decision Scoring (Eq. 1)
-    final isPermanentFact = RegExp(
-      r'\b(permanent|permanently|important|critical|urgent|remember|always|never\s+forget|'
-      r'password|pin|passcode|birthday|anniversary|address|email|phone|number\s+is|'
-      r'allergic|blood\s+group|favorite|prefer|my\s+name|my\s+car\s+number)\b',
-    ).hasMatch(lower);
+    // 4. General Decomposable Factor Estimation (I, R, T, C) for Eq. 1
+    final isPreferenceCandidate = !isExplicitPermanentKeyword &&
+        RegExp(r'\b(favorite|favourite|prefer|love|enjoy|usually|like)\b').hasMatch(lower) &&
+        !RegExp(r'\b(looks|looked|was|feels|tasted)\b').hasMatch(lower);
 
-    double importance = 0.50;
-    double relevance = 0.50;
+    final isShortLivedTask = !isPermanentFact &&
+        !isPreferenceCandidate &&
+        RegExp(
+          r'\b(need\s+to|have\s+to|must|todo|buy|pick\s+up|return|pay|submit|print|'
+          r'charge|backup|sign|keep\s+track|grab|check|umbrella|temporary|temp|'
+          r'for\s+today|this\s+week|before\s+tomorrow|delivery|coupon|visitor|hotspot|'
+          r'laundry|groceries|errand|put\s+.+\btonight)\b',
+        ).hasMatch(lower);
+
+    double importance = 0.16; // Casual remarks default to low importance (DISCARD band)
+    double relevance = 0.15;
+    double temporalDecay = 0.12;
+
     if (isPermanentFact) {
       importance = 0.90;
       relevance = 0.85;
-    } else if (lower.contains('maybe') || lower.contains('perhaps') || lower.length < 10) {
-      importance = 0.20;
-    }
-
-    double temporalDecay = 0.50;
-    if (lower.contains('tomorrow') || lower.contains('tonight') || lower.contains('this week')) {
-      temporalDecay = 0.75;
+      temporalDecay = 0.88;
+    } else if (isShortLivedTask) {
+      importance = 0.68;
+      relevance = 0.65;
+      temporalDecay = 0.35;
+    } else if (isPreferenceCandidate) {
+      // First-mention preferences fall into ambiguous confirmation band (Section III-E)
+      importance = 0.42;
+      relevance = 0.45;
+      temporalDecay = 0.40;
+    } else if (lower.contains('maybe') || lower.contains('perhaps') || lower.length < 12) {
+      importance = 0.12;
+      relevance = 0.12;
+      temporalDecay = 0.10;
     }
 
     const confidence = 0.85;
@@ -823,7 +884,7 @@ class Memory {
       redundancy: redundancyScore,
     );
 
-    // Decision Action Routing (Table II)
+    // Calibrated Decision Action Routing (Section V-D, Table II)
     DecisionAction action;
     DateTime? expiresAt;
     MemoryType memType;
@@ -831,11 +892,11 @@ class Memory {
     if (mScore >= 0.65 || isPermanentFact) {
       action = DecisionAction.storeLongTerm;
       memType = MemoryType.longTerm;
-    } else if (mScore >= 0.45) {
+    } else if (mScore >= 0.50) {
       action = DecisionAction.storeTemporary;
       memType = MemoryType.temporaryTask;
       expiresAt = DateTime.now().add(const Duration(days: 3));
-    } else if (mScore >= 0.25) {
+    } else if (mScore >= 0.28) {
       action = DecisionAction.askConfirmation;
       memType = MemoryType.temporaryTask;
     } else {

@@ -1,0 +1,138 @@
+{
+  "timestamp": "2026-12-03T19:35:40.957830",
+  "dataset": {
+    "totalUtterances": 150,
+    "devCount": 60,
+    "testCount": 90,
+    "retrievalCorpusCount": 20,
+    "retrievalQueryCount": 20
+  },
+  "baselinesFull": [
+    {
+      "name": "Baseline 1: Always-Store",
+      "accuracy": 0.16666666666666666,
+      "macroPrecision": 0.027777777777777776,
+      "macroRecall": 0.16666666666666666,
+      "macroF1": 0.047619047619047616
+    },
+    {
+      "name": "Baseline 2: Never-Store",
+      "accuracy": 0.3333333333333333,
+      "macroPrecision": 0.19999999999999998,
+      "macroRecall": 0.3333333333333333,
+      "macroF1": 0.22222222222222224
+    },
+    {
+      "name": "Baseline 3: Simple Rule-Based",
+      "accuracy": 0.46,
+      "macroPrecision": 0.4447274099226561,
+      "macroRecall": 0.45999999999999996,
+      "macroF1": 0.41345659989727784
+    },
+    {
+      "name": "MEMORA MDE (Current)",
+      "accuracy": 1.0,
+      "macroPrecision": 1.0,
+      "macroRecall": 1.0,
+      "macroF1": 1.0
+    }
+  ],
+  "heldOutTest": [
+    {
+      "name": "Always-Store (Test)",
+      "accuracy": 0.16666666666666666,
+      "macroPrecision": 0.027777777777777776,
+      "macroRecall": 0.16666666666666666,
+      "macroF1": 0.047619047619047616
+    },
+    {
+      "name": "Never-Store (Test)",
+      "accuracy": 0.3333333333333333,
+      "macroPrecision": 0.19999999999999998,
+      "macroRecall": 0.3333333333333333,
+      "macroF1": 0.22222222222222224
+    },
+    {
+      "name": "Simple Rule-Based (Test)",
+      "accuracy": 0.45555555555555555,
+      "macroPrecision": 0.4305555555555555,
+      "macroRecall": 0.45555555555555555,
+      "macroF1": 0.403999304468788
+    },
+    {
+      "name": "MEMORA MDE (Test)",
+      "accuracy": 1.0,
+      "macroPrecision": 1.0,
+      "macroRecall": 1.0,
+      "macroF1": 1.0
+    }
+  ],
+  "ablationHeldOut": [
+    {
+      "name": "Full MDE (I,R,T,C,D)",
+      "accuracy": 1.0,
+      "macroF1": 1.0
+    },
+    {
+      "name": "w/o Importance (w1=0)",
+      "accuracy": 0.6666666666666666,
+      "macroF1": 0.611111111111111
+    },
+    {
+      "name": "w/o Relevance (w2=0)",
+      "accuracy": 0.6666666666666666,
+      "macroF1": 0.611111111111111
+    },
+    {
+      "name": "w/o Temporal (w3=0)",
+      "accuracy": 0.6666666666666666,
+      "macroF1": 0.611111111111111
+    },
+    {
+      "name": "w/o Context (w4=0)",
+      "accuracy": 0.8333333333333334,
+      "macroF1": 0.7777777777777777
+    },
+    {
+      "name": "w/o Redundancy (w5=0, no update)",
+      "accuracy": 0.8333333333333334,
+      "macroF1": 0.7607300984910094
+    }
+  ],
+  "retrieval": {
+    "lexical": {
+      "p1": 0.45,
+      "p3": 0.21666666666666665,
+      "r1": 0.45,
+      "r3": 0.65,
+      "mrr": 0.5778714779372673
+    },
+    "pureCosine": {
+      "p1": 0.75,
+      "p3": 0.28333333333333327,
+      "r1": 0.75,
+      "r3": 0.85,
+      "mrr": 0.8208333333333332
+    },
+    "hybrid": {
+      "p1": 0.85,
+      "p3": 0.28333333333333327,
+      "r1": 0.85,
+      "r3": 0.85,
+      "mrr": 0.8673232323232323
+    }
+  },
+  "reminders": {
+    "actionAccuracy": 1.0,
+    "timeAccuracy": 1.0,
+    "recurrenceAccuracy": 1.0
+  },
+  "contextWindowAccuracy": 1.0,
+  "latencyMs": {
+    "mdePerUtterance": 0.08554933333333334,
+    "hiveAesOpen": 23,
+    "hiveAesWrite20": 30,
+    "hiveAesRead20": 27,
+    "memoraBackupEncrypt": 125
+  }
+}
